@@ -240,8 +240,10 @@ function findClaude() {
   const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
   const cands = [];
   if (process.env.CLAUDE_BIN) cands.push(process.env.CLAUDE_BIN);
-  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
-    for (const n of ['claude.exe', 'claude.cmd', 'claude']) cands.push(path.join(dir, n));
+  // PATH: skip the Claude desktop app folder (its claude.exe is the GUI app, not the CLI; it never answers -p).
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter((d) => d && !/AnthropicClaude/i.test(d));
+  for (const dir of dirs) {
+    for (const n of (process.platform === 'win32' ? ['claude.cmd', 'claude.exe'] : ['claude'])) cands.push(path.join(dir, n));
   }
   if (process.env.USERPROFILE) cands.push(path.join(process.env.USERPROFILE, '.local', 'bin', 'claude.exe'));
   if (process.env.APPDATA) cands.push(path.join(process.env.APPDATA, 'npm', 'claude.cmd'));
@@ -250,9 +252,12 @@ function findClaude() {
     const dir = path.join(base, 'Claude', 'claude-code');
     let vers = [];
     try { vers = fs.readdirSync(dir).sort((x, y) => y.localeCompare(x, undefined, { numeric: true })); } catch { /* not there */ }
-    for (const v of vers) cands.push(path.join(dir, v, 'claude.exe'));
+    for (const v of vers) {
+      cands.push(path.join(dir, v, 'claude.exe'));
+      for (const h of ls(path.join(dir, v))) cands.push(path.join(dir, v, h, 'claude.exe')); // <version>\<hash>\claude.exe
+    }
   }
-  claudeBin = cands.find(isFile) || null;
+  claudeBin = cands.filter((p) => !/AnthropicClaude/i.test(p)).find(isFile) || null;
   if (!claudeBin) { claudeBin = undefined; return null; } // search again next time (user may install it)
   return claudeBin;
 }
@@ -273,12 +278,20 @@ function logClaude(line) {
   } catch { /* ignore */ }
 }
 
+// Env for the CLI: drop variables that make it think it runs nested inside another Claude Code / SDK host.
+function childEnv() {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK)/i.test(k) || /^ANTHROPIC_MODEL$/i.test(k)) delete env[k];
+  return env;
+}
+
 function queueReply(ch) {
   const bin = findClaude(), job = jobOf(ch);
   if (!bin) { logClaude(`${ch}: claude CLI not found (PATH, %USERPROFILE%\\.local\\bin, %APPDATA%\\npm)`); return; }
   if (job.running) { job.pending = true; return; }
   job.running = true; job.error = null;
   const responder = responderOf(ch);
+  logClaude(`${ch}: start (bin=${bin})`);
   let done = false;
   const finish = (err) => {
     if (done) return;
@@ -296,11 +309,14 @@ function queueReply(ch) {
       + chatRead(ch).slice(-20).map((m) => `${m.from}: ${m.text}`).join('\n') + '\n\nرد دلوقتي:';
     const args = ['-p', '--model', model, '--allowedTools', 'Read,Glob,Grep',
       '--disallowedTools', 'Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent,Task',
-      '--permission-mode', 'dontAsk', '--strict-mcp-config', '--max-turns', '8', '--output-format', 'text'];
+      '--permission-mode', 'dontAsk', '--strict-mcp-config',
+      // chat-settings.json blanks ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL that a user-level ~/.claude/settings.json may set
+      // (e.g. a local proxy that is not running): chat then uses the owner's own Claude login with real Haiku.
+      '--settings', path.join(__dirname, 'chat-settings.json'), '--max-turns', '8', '--output-format', 'text'];
     const cmd = /\.cmd$/i.test(bin);
     const child = require('child_process').spawn(cmd ? (process.env.ComSpec || 'cmd.exe') : bin,
       cmd ? ['/d', '/s', '/c', `""${bin}" ${args.map((a) => (/[\s,]/.test(a) ? `"${a}"` : a)).join(' ')}"`] : args,
-      { cwd: ROOT, windowsHide: true, windowsVerbatimArguments: cmd, stdio: ['pipe', 'pipe', 'pipe'] });
+      { cwd: ROOT, env: childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', errOut = '';
     const killTree = () => { if (process.platform === 'win32' && child.pid) require('child_process').spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true }); else child.kill(); };
     const timer = setTimeout(() => { killTree(); finish('timeout after 120s'); }, 120000);
@@ -447,7 +463,7 @@ function handle(req, res) {
     const bin = findClaude();
     if (!bin) return send(res, 404, { errors: ['Claude Code not found on this computer'] });
     if (process.platform !== 'win32') return send(res, 400, { errors: ['sign-in window is for Windows'] });
-    const child = require('child_process').spawn('cmd.exe', ['/c', 'start', '"Claude login"', 'cmd.exe', '/k', `"${bin}"`],
+    const child = require('child_process').spawn('cmd.exe', ['/c', 'start', '"Claude login"', 'cmd.exe', '/k', `"${bin}" --settings "${path.join(__dirname, 'chat-settings.json')}"`],
       { cwd: ROOT, windowsHide: false, detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
     child.on('error', () => {});
     child.unref();
@@ -499,7 +515,7 @@ function parsePort(argv, env) {
   return p;
 }
 
-const BUILD = 'heartbeat-2026-12-06-2'; // launcher compares this with its own copy and replaces an older server
+const BUILD = 'chatfix-2026-12-06-4'; // launcher compares this with its own copy and replaces an older server
 const port = parsePort(process.argv.slice(2), process.env);
 http.createServer((req, res) => {
   try { handle(req, res); } catch (e) { if (!res.headersSent) send(res, 500, { errors: [`internal error: ${e.message}`] }); else res.end(); }
