@@ -53,6 +53,10 @@ test('formula: base + extra units + add-ons, urgency/risk, then discount', () =>
   assert.strictEqual(ad.addons_total, 3000); assert.strictEqual(ad.price, Math.round(11000 * 1.1));
 });
 
+test('huge quantities are rejected instead of returning Infinity/null', () => {
+  assert.throws(() => estimate(pub, null, { service_id: 'landing-page', units: { screens: 1e308 } }), /too large/);
+});
+
 test('estimate services return a range, never a final price; discount limits warn', () => {
   const r = estimate(pub, null, { service_id: 'saas-multi-tenant', units: { entities: 10 }, discount_pct: 12 });
   const svc = pub.services.find((s) => s.id === 'saas-multi-tenant');

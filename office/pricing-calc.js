@@ -57,6 +57,7 @@ function estimate(pricing, internal, input) {
   if (dpct < 0 || dpct > 100) throw new Error('discount_pct must be 0..100');
   const discount = before * dpct / 100;
   const price = before - discount;
+  if (![subtotal, before, discount, price].every(isNum)) throw new Error('amount too large'); // huge quantities must not turn into Infinity/null
 
   const rules = pricing.discount_rules || {};
   const warnings = [];
