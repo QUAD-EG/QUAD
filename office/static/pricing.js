@@ -38,7 +38,7 @@
     fetch('/api/waiting?scope=all').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) {
       var items = Array.isArray(j) ? j : (j.items || j.waiting || []);
       $('#waitCount').textContent = items.length; $('#waitCount').classList.toggle('zero', !items.length);
-      var l = $('#waitList'); l.textContent = '';
+      var l = $('#waitList'); if (window.officeTyping && window.officeTyping(l)) return; l.textContent = '';
       if (!items.length) l.appendChild(el('div', { 'class': 'empty', text: 'مفيش حاجة مستنياك' }));
       [['pricing', 'الأسعار'], ['other', 'موافقات تانية']].forEach(function (g) {
         var grp = items.filter(function (it) { return (it.kind === 'pricing' ? 'pricing' : 'other') === g[0]; });

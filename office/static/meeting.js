@@ -22,9 +22,11 @@
     }).catch(function () { att.textContent = 'تعذّر تحميل الموظفين.'; });
   }
 
+  var listSeq = 0;
   function loadList() {
-    var box = $('mtList');
+    var box = $('mtList'), my = ++listSeq; // only the newest response may draw (a slow old one must not bring back a deleted meeting)
     fetch('/api/meetings', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (l) {
+      if (my !== listSeq) return;
       box.textContent = '';
       if (!Array.isArray(l) || !l.length) { box.append(el('div', 'empty', 'مفيش اجتماعات لسه.')); return; }
       l.forEach(function (m) {

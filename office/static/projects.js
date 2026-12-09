@@ -23,14 +23,18 @@
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error((j.errors && j.errors[0]) || 'فشل'); return j; }); });
   }
+  // The lists refresh by themselves; a note being typed must survive that (kept per project, restored on every rebuild).
+  var drafts = {};
+  window.officeTyping = function (box) { var a = document.activeElement; return Boolean(box && a && box.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName)); };
   function gateBlock(id, after) {
     var note = el('input', { type: 'text', 'aria-label': 'ملاحظة أو تعديل للمشروع ' + id, placeholder: 'تعديل (اختياري للموافقة)', 'class': 'pj-note' });
+    note.value = drafts[id] || ''; note.addEventListener('input', function () { drafts[id] = note.value; });
     var out = el('small', { role: 'status' });
     function go(action) {
       var t = note.value.trim();
       if (action === 'edit' && !t) { out.textContent = 'اكتب التعديل الأول'; return; }
       out.textContent = '…';
-      post('/api/projects/' + encodeURIComponent(id) + '/decision', { action: action, text: t }).then(function () { out.textContent = 'تمام'; if (after) after(); }, function (e) { out.textContent = e.message; });
+      post('/api/projects/' + encodeURIComponent(id) + '/decision', { action: action, text: t }).then(function () { out.textContent = 'تمام'; delete drafts[id]; if (after) after(); }, function (e) { out.textContent = e.message; });
     }
     var yes = el('button', { type: 'button', text: 'موافق' }), edit = el('button', { type: 'button', text: 'اطلب تعديل' }), no = el('button', { type: 'button', text: 'ارفض' });
     yes.onclick = function () { go('approve'); }; edit.onclick = function () { go('edit'); }; no.onclick = function () { go('reject'); };
@@ -142,6 +146,7 @@
     if (loadingProjects) return;
     loadingProjects = true;
     fetch('/api/projects', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (list) {
+      if (window.officeTyping(box)) return; // do not rebuild under the user's cursor
       box.textContent = '';
       var t = new Date(); box.appendChild(el('small', { 'class': 'pj-upd', text: 'آخر تحديث: ' + t.toLocaleTimeString('ar-EG') }));
       if (!list.length) { box.appendChild(el('div', { 'class': 'empty', text: 'مفيش مشاريع لسه. ابعت طلب عميل جديد.' })); return; }
@@ -177,6 +182,7 @@
     if (loadingGates) return;
     loadingGates = true;
     fetch('/api/waiting').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (l) {
+      if (window.officeTyping(box)) return;
       box.textContent = '';
       l.filter(function (w) { return w.gate; }).forEach(function (w) {
         box.appendChild(el('div', { 'class': 'pj-card' }, [el('strong', { 'class': 'pj-need', text: w.project + ': ' + (w.approval_reason || 'محتاج موافقتك') }), el('small', { text: (w.summary_ar || '') + ' — التفاصيل والمسودات في صفحة المشاريع' }), gateBlock(w.project, loadGates)]));
