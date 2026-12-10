@@ -400,7 +400,7 @@ function logClaude(line) {
 const gitshell = require('./gitshell.js')({ dataDir: DATA, log: (m) => logClaude(m) });
 function childEnv() {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK)/i.test(k) || /^ANTHROPIC_MODEL$/i.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK|CLAUDE_AUTOCOMPACT)/i.test(k) || /^ANTHROPIC_(SMALL_FAST_)?MODEL$/i.test(k)) delete env[k];
   const gb = gitshell.bashPath(); if (gb) env.CLAUDE_CODE_GIT_BASH_PATH = gb; // set after the CLAUDE_CODE_ strip above
   return require('./shellrules.js').withNodeOnPath(env);
 }
@@ -557,6 +557,7 @@ const skills = require('./skills.js').createSkills({ ROOT, DATA, iso, forbidden:
 // Self-improve (monitoring officer fixes agents/skills/office code in a scratch copy; server/guard changes wait for the owner).
 const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentModel, say, childEnv, untrusted: require('./pipeline.js').untrusted,
   agentsRel: path.relative(ROOT, AGENTS_DIR()).split(path.sep).join('/') });
+const selfTest = require('./selftest.js').createSelfTest({ ROOT, DATA, iso, runOnce, findClaude, childEnv, agentBody, agentModel, forbidden: FORBIDDEN_RE, createPipeline: require('./pipeline.js').createPipeline, updater });
 function requestSelfImprove(project, stage, note) {
   const P = /^P-\d{1,6}$/.test(project || '') ? project : null; let ctx = '';
   if (P) {
@@ -742,7 +743,9 @@ function handle(req, res) {
       return send(res, 200, waiting(query.split('&').includes('scope=all')).filter((w) => !owned.has(w.project)).concat(mine));
     }
     if (urlPath === '/api/self-improve') return send(res, 200, selfImprove.list());
-    if (urlPath === '/api/active') return send(res, 200, { busy: pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy(), lastPing: pinged ? lastPing : 0, loads: pageLoads });
+    if (urlPath === '/api/selftest') return send(res, 200, selfTest.status());
+    if (urlPath === '/api/code-version') return updater.check().then((x) => send(res, 200, x));
+    if (urlPath === '/api/active') return send(res, 200, { busy: pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy() || selfTest.isBusy(), lastPing: pinged ? lastPing : 0, loads: pageLoads });
     if (urlPath === '/api/routine') return send(res, 200, { running: routineBusy.v });
     if (urlPath === '/api/shell/status') return send(res, 200, gitshell.status());
     if (urlPath === '/api/update') return send(res, 200, updater.status());
@@ -892,7 +895,17 @@ function handle(req, res) {
   if (method === 'POST' && urlPath === '/api/shell/retry') { gitshell.retry(); return send(res, 202, gitshell.status()); }
   if (method === 'POST' && urlPath.startsWith('/api/update') && remote.isRemote(req)) return send(res, 403, { errors: ['local only'] });
   if (method === 'POST' && urlPath === '/api/update/signin') return ghLogin.start().then((x) => send(res, 200, x));
-  if (method === 'POST' && urlPath === '/api/update') { updater.run(); return send(res, 202, updater.status()); }
+  if (method === 'POST' && urlPath === '/api/update') {
+    updater.run().then((st) => {
+      // New code only runs after a restart: the launcher restarts the server by itself (exit 75); the open window reloads on the new build.
+      if (st.last && st.last.changed > 0 && process.env.QUAD_SUPERVISED === '1') {
+        const go = () => { if (pipeline.anyRunning() || routineBusy.v || selfImprove.isBusy() || selfTest.isBusy()) return setTimeout(go, 5000); logClaude('restarting after update'); quit(75); };
+        st.last.restarting = true; st.last.msg = 'اتحدّث ' + st.last.changed + ' ملف. المكتب بيعيد تشغيل نفسه لوحده…'; setTimeout(go, 3000);
+      }
+    }).catch(() => {});
+    return send(res, 202, updater.status());
+  }
+  if (method === 'POST' && urlPath === '/api/selftest') { if (remote.isRemote(req)) return send(res, 403, { errors: ['local only'] }); const r = selfTest.run(); return r.then ? r.then((x) => send(res, x.ok ? 202 : x.code || 400, x.ok ? selfTest.status() : { errors: [x.err] })) : send(res, 202, selfTest.status()); }
   if (method === 'POST' && urlPath === '/api/projects/new') {
     return readBody(req, res, (data) => {
       const r = manager.createProject(isObj(data) ? data.request : '', isObj(data) ? data.title : '');
@@ -1009,7 +1022,7 @@ function parsePort(argv, env) {
 }
 
 try { pcalc.migrate(PRICING, PRICING_INTERNAL, PRICING_DEFAULTS, writeAtomic); } catch (e) { logClaude('pricing migrate: ' + e.message); }
-const BUILD = 'remote-2026-12-08-8'; // launcher compares this with its own copy and replaces an older server
+const BUILD = 'remote-2026-12-10-1'; // launcher compares this with its own copy and replaces an older server
 const port = parsePort(process.argv.slice(2), process.env);
 remote.setPort(port);
 http.createServer((req, res) => {
