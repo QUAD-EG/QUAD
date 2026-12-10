@@ -202,6 +202,7 @@ function createSelfTest(d) {
         if (e && e.message !== 'stop') { const last = state.steps[state.steps.length - 1]; if (last && last.status === 'running') set(last, 'fail', e.message); else { const s = add('internal', 'خطأ داخلي'); set(s, 'fail', e.message); } }
       } finally {
         for (const x of state.steps) if (x.status === 'running') set(x, 'fail', 'ما خلصش');
+        if (pipe) for (let i = 0; i < 40 && pipe.isRunning('P-001'); i++) await new Promise((x) => setTimeout(x, 3000));
         for (let i = 0; i < 5; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await new Promise((x) => setTimeout(x, 1500)); } }
         const fails = state.steps.filter((x) => x.status === 'fail'), warns = state.steps.filter((x) => x.status === 'warn');
         state.state = 'finished'; state.finishedAt = iso(); state.ok = fails.length === 0;

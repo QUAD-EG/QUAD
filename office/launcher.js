@@ -94,11 +94,12 @@ function openLog() {
   try { fs.mkdirSync(path.dirname(SERVER_LOG), { recursive: true }); return fs.openSync(SERVER_LOG, 'a'); } catch (_) { return 'ignore'; }
 }
 
-let restarts = 0;
+let restarts = 0, startedAt = 0;
 function startServer() {
+  startedAt = Date.now();
   server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
     cwd: PROJECT_DIR,
-    env: Object.assign({}, process.env, { QUAD_SUPERVISED: '1' }),
+    env: Object.assign({}, process.env, { QUAD_SUPERVISED: '1', QUAD_LAUNCHER_PID: String(process.pid) }),
     windowsHide: true,
     stdio: ['ignore', openLog(), openLog()],
   });
@@ -106,6 +107,7 @@ function startServer() {
   server.once('exit', (code, signal) => {
     log(`server exited code=${code} signal=${signal}`);
     // Exit 75 = the server asked for a restart (an in-app update changed its code): start it again, the window reloads by itself.
+    if (Date.now() - startedAt > 600000) restarts = 0; // stable for 10 min: the counter starts over
     if (code === 75 && restarts < 5) { restarts += 1; log('restarting server after update'); setTimeout(startServer, 800); return; }
     serverExited = true;
   });

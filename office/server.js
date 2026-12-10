@@ -557,6 +557,8 @@ const skills = require('./skills.js').createSkills({ ROOT, DATA, iso, forbidden:
 // Self-improve (monitoring officer fixes agents/skills/office code in a scratch copy; server/guard changes wait for the owner).
 const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentModel, say, childEnv, untrusted: require('./pipeline.js').untrusted,
   agentsRel: path.relative(ROOT, AGENTS_DIR()).split(path.sep).join('/') });
+// The launcher that spawned this server restarts it on exit 75; if that launcher is gone (detached window) nobody would.
+function launcherAlive() { const p = Number(process.env.QUAD_LAUNCHER_PID); if (process.env.QUAD_SUPERVISED !== '1' || !p) return false; try { process.kill(p, 0); return true; } catch { return false; } }
 const selfTest = require('./selftest.js').createSelfTest({ ROOT, DATA, iso, runOnce, findClaude, childEnv, agentBody, agentModel, forbidden: FORBIDDEN_RE, createPipeline: require('./pipeline.js').createPipeline, updater });
 function requestSelfImprove(project, stage, note) {
   const P = /^P-\d{1,6}$/.test(project || '') ? project : null; let ctx = '';
@@ -898,7 +900,7 @@ function handle(req, res) {
   if (method === 'POST' && urlPath === '/api/update') {
     updater.run().then((st) => {
       // New code only runs after a restart: the launcher restarts the server by itself (exit 75); the open window reloads on the new build.
-      if (st.last && st.last.changed > 0 && process.env.QUAD_SUPERVISED === '1') {
+      if (st.last && st.last.changed > 0 && launcherAlive()) {
         const go = () => { if (pipeline.anyRunning() || routineBusy.v || selfImprove.isBusy() || selfTest.isBusy()) return setTimeout(go, 5000); logClaude('restarting after update'); quit(75); };
         st.last.restarting = true; st.last.msg = 'اتحدّث ' + st.last.changed + ' ملف. المكتب بيعيد تشغيل نفسه لوحده…'; setTimeout(go, 3000);
       }
