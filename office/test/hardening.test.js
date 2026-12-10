@@ -92,3 +92,12 @@ test('tokenstore: DPAPI path on win32, safe fallback, legacy plain upgrade', () 
   if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(dir, 'posix')).mode & 0o777, 0o600);
   assert.throws(() => p.save('  '));
 });
+
+test('wiring: shell+guard runs keep the SAFE_SH allowlist, BAD_SH still denied, guard gets QUAD_GUARD_SHELL', () => {
+  const srv = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!/\? 'Bash'/.test(srv), 'no bare Bash grant');
+  assert.ok(/'PowerShell,NotebookEdit,Agent,Task,' \+ BAD_SH/.test(srv));
+  assert.ok(/QUAD_GUARD_SHELL: shell && write && !secret/.test(srv));
+  const { BAD_SH } = require('../shellrules.js');
+  for (const c of ['curl', 'git push', 'powershell']) assert.ok(BAD_SH.includes(`Bash(${c}:*)`), c);
+});

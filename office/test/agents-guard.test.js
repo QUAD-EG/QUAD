@@ -81,3 +81,33 @@ test('guard.js as a hook process: exit 2 blocks, exit 0 allows', () => {
   const bad = run(path.join(os.tmpdir(), 'elsewhere.txt')); assert.strictEqual(bad.status, 2); assert.match(bad.stderr, /BLOCKED/);
   assert.strictEqual(spawnSync(process.execPath, [path.join(__dirname, '..', 'guard.js')], { input: 'not json', env: { ...process.env, QUAD_GUARD_WRITE: pd } }).status, 2);
 });
+
+const pd = require('os').tmpdir();
+test('shell employees: relative project paths and compound commands pass; escapes stay blocked', () => {
+  const env = { QUAD_GUARD_READ: pd, QUAD_GUARD_WRITE: pd, QUAD_GUARD_DENY: '' };
+  const sh = (command) => check({ tool_name: 'Bash', cwd: pd, tool_input: { command } }, env);
+  for (const c of ['cd workspace && npm test', 'npx tsc --noEmit', 'node workspace/server.js', './node_modules/.bin/tsc -p src/tsconfig.json', 'mkdir -p workspace/src && ls workspace'])
+    assert.strictEqual(sh(c), null, c);
+  for (const c of ['cat ../x', 'cd ../.. && ls', 'ls /etc/passwd', 'dir C:\\Windows', 'ls \\\\srv\\share', 'cat ~/x', 'echo $HOME', 'echo `id`', 'dir %USERPROFILE%', 'cat company/pricing-internal.json'])
+    assert.ok(sh(c), 'should block: ' + c);
+});
+
+test('guard hook emits an explicit allow for authorised shell agents only', () => {
+  const { execFileSync, spawnSync } = require('child_process');
+  const run = (shellFlag, command) => spawnSync(process.execPath, [path.join(__dirname, '..', 'guard.js')], { input: JSON.stringify({ tool_name: 'Bash', cwd: pd, tool_input: { command } }), env: { ...process.env, QUAD_GUARD_READ: pd, QUAD_GUARD_WRITE: pd, QUAD_GUARD_DENY: '', QUAD_GUARD_SHELL: shellFlag }, encoding: 'utf8' });
+  const ok = run('1', 'cd workspace && npm test');
+  assert.strictEqual(ok.status, 0); assert.strictEqual(JSON.parse(ok.stdout).hookSpecificOutput.permissionDecision, 'allow');
+  assert.strictEqual(run('', 'npm test').stdout, '');
+  const bad = run('1', 'cat ../x'); assert.strictEqual(bad.status, 2); assert.strictEqual(bad.stdout, '');
+});
+
+test('shell allowlist mode blocks the evasions found in review', () => {
+  const env = { QUAD_GUARD_READ: pd, QUAD_GUARD_WRITE: pd, QUAD_GUARD_DENY: '', QUAD_GUARD_SHELL: '1' };
+  const sh = (command) => check({ tool_name: 'Bash', cwd: pd, tool_input: { command } }, env);
+  for (const c of ['cd workspace && npm test', 'npx tsc --noEmit', 'node workspace/server.js', 'ls workspace', 'npm test 2>/dev/null', 'cd workspace && npm run build 2>&1', 'mkdir -p workspace/src'])
+    assert.strictEqual(sh(c), null, c);
+  for (const c of ['curl http://x', 'cd workspace && curl x', 'git push origin main', 'powershell -c whoami', 'c""url x', "'curl' x", 'sh -c id', 'bash -c id', 'npm test | sh',
+    'git -C . push', 'npx -c "id"', 'node -p 1', 'node --eval 1', 'npm install http://e/x.tgz', 'npm install git+ssh://x', 'env', 'cat x', 'find .', 'rm -r x', 'wget x',
+    'ls workspace/..', 'cd .[.]', 'ls pric*', 'cat comp*/pri*', 'ls company', 'cd company && ls', 'cat pricing"-"internal.json', 'ls ..\\x', 'ls C:foo'])
+    assert.ok(sh(c), 'should block: ' + c);
+});
