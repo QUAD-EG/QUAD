@@ -1,7 +1,7 @@
 'use strict';
 // Bash allowlist/denylist for code employees (cwd = project folder, never PowerShell). Used by runOnce in server.js.
 // node and the Java toolchain (java, javac, jar, mvn/gradle and their ./mvnw ./gradlew wrappers) run without admin.
-const SAFE = ['node', 'npm test', 'npm run', 'npm ci', 'npm install', 'npm exec', 'npm ls', 'npx',
+const SAFE = ['node', 'npm test', 'npm run', 'npm ci', 'npm install', 'npm i', 'npm add', 'npm exec', 'npm ls', 'npx',
   'java', 'javac', 'jar', 'mvn', 'gradle', './mvnw', './gradlew', 'mvnw', 'gradlew', 'mvnw.cmd', 'gradlew.bat',
   'python', 'python3', 'py', 'pytest', 'pip install', 'pip3 install', 'flutter test', 'flutter analyze', 'flutter pub get', 'dart analyze', 'dart test', 'tsc', 'git status', 'ls', 'dir', 'echo', 'mkdir', 'cp', 'mv', 'pwd', 'wc', 'test', 'cd'];
 const BAD = ['git push', 'git remote', 'curl', 'wget', 'ssh', 'scp', 'sudo', 'rm -rf /', 'rm -rf ~', 'rmdir /s', 'del /s', 'format', 'shutdown', 'reg ', 'npm publish', 'npm -g', 'npm install -g', 'pip install --user', 'powershell', 'pwsh', 'git config', 'git credential', 'rm -rf', 'chmod', 'chown', 'nc', 'netcat', 'ftp', 'telnet', 'certutil', 'bitsadmin', 'cmdkey', 'schtasks', 'taskkill', 'kill', 'node -e', 'py -c', 'pip3 install --user', 'python -c', 'python3 -c',

@@ -59,7 +59,7 @@ function checkSegmentArgs(seg, word, BAD) {
   }
   if (/^(python3?|py)$/.test(cmd)) {
     for (let i = 1; i < toks.length && toks[i].startsWith('-'); i++) {
-      if (toks[i] === '-m') return /^(pytest|unittest|venv)$/.test(toks[i + 1] || '') ? null : 'python -m is limited to pytest, unittest and venv';
+      if (toks[i] === '-m') { const m = toks[i + 1] || ''; if (m === 'pip') { if (toks[i + 2] !== 'install') return 'python -m pip is limited to install'; for (const t of toks.slice(i + 3)) if (t.startsWith('-') && !PIP_FLAG.test(t)) return 'that pip option is not allowed'; return null; } return /^(pytest|unittest|venv|py_compile|compileall)$/.test(m) ? null : 'python -m is limited to pytest, unittest, venv, pip install, py_compile and compileall'; }
       if (!PY_FLAG.test(toks[i])) return 'that python option is not allowed';
     }
     return toks[1] && toks[1] !== '-' ? null : 'python needs a script file';
@@ -96,14 +96,17 @@ function checkSegmentArgs(seg, word, BAD) {
 function checkShellAllowlist(cmd) {
   const { SAFE, BAD } = require('./shellrules.js');
   const c = cmd.replace(/\/dev\/null(?![\w.\/-])/g, 'NUL_');
-  if (/['"\\*?\[\]()<>{}:\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
+  if (/['"\\*?\[\]()<>{}\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
   if (/\.\./.test(c)) return 'shell commands must stay inside the project folder (no ..)';
   if (/:\/\/|git\+|(^|[\s/])company([\s/;&|]|$)/i.test(c)) return 'urls and the company folder are off limits in shell commands';
-  const c2 = c.replace(/2>&1/g, ' ');
+  // `| tail -20` / `| head -n 5` as an output filter (numbers only, no file operand) is harmless and very common after test runs.
+  const c2 = c.replace(/2>&1/g, ' ').replace(/\|\s*(tail|head)(\s+-n?\s*\d+)?\s*(?=$|&&|\|\||;)/g, ' ');
   const word = (seg, x) => seg === x || seg.startsWith(x + ' ');
   for (let seg of c2.split(/&&|\|\||[;|&]/)) {
     seg = seg.replace(/2>&1/g, '').replace(/\s+/g, ' ').trim();
     if (!seg) return 'empty command segment';
+    // a project virtualenv's own python/pip/pytest (python3 -m venv .venv) is judged as the plain command, so the same rules apply
+    seg = seg.replace(/^\.?venv\/(bin|Scripts)\/(python3?|pip3?|pytest)(\.exe)?(?=\s|$)/, '$2');
     if (BAD.some((x) => word(seg, x.trim())) || !SAFE.some((x) => word(seg, x))) return 'command not allowed for this employee: ' + seg.split(' ')[0];
     const why = checkSegmentArgs(seg, word, BAD); if (why) return why;
   }
