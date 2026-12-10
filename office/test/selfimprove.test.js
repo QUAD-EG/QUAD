@@ -7,7 +7,7 @@ const path = require('path');
 const { createSelfImprove, ALLOWED } = require('../selfimprove.js');
 const { createManager } = require('../manager.js');
 
-function setup(edit) {
+function setup(edit, autoFiles) {
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-sirepo-'));
   const w = (rel, t) => { fs.mkdirSync(path.dirname(path.join(ROOT, rel)), { recursive: true }); fs.writeFileSync(path.join(ROOT, rel), t); };
   w('.claude/agents/backend.md', '---\nname: backend\ntools: Read, Write\ndisallowedTools: PowerShell\n---\nbody\n');
@@ -19,7 +19,7 @@ function setup(edit) {
   w('company/pricing.json', '{}'); w('company/pricing-internal.json', '{"floor":1}');
   const DATA = path.join(ROOT, 'office', 'data'); const calls = [];
   const said = [];
-  const si = createSelfImprove({ ROOT, DATA, iso: () => '2026-12-10T00:00:00Z', agentBody: () => 'monitoring body', agentModel: () => 'haiku', say: (t) => said.push(t), childEnv: () => process.env, untrusted: (n, t) => `<untrusted_input source="${n}">${t}</untrusted_input>`,
+  const si = createSelfImprove({ autoFiles, ROOT, DATA, iso: () => '2026-12-10T00:00:00Z', agentBody: () => 'monitoring body', agentModel: () => 'haiku', say: (t) => said.push(t), childEnv: () => process.env, untrusted: (n, t) => `<untrusted_input source="${n}">${t}</untrusted_input>`,
     runOnce: async (prompt, o) => { calls.push({ prompt, o }); edit(o.cwd, calls); return { ok: true, text: 'done' }; } });
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
   const done = async (id) => { for (let i = 0; i < 400; i++) { const r = si.get(id); if (r && r.state !== 'running') return r; await new Promise((x) => setTimeout(x, 50)); } throw new Error('timeout'); };
@@ -31,13 +31,13 @@ test('safe fix: runs in a scratch copy without secrets/office-data, tests pass, 
   const t = setup((cwd) => {
     assert.ok(!fs.existsSync(path.join(cwd, 'company', 'pricing-internal.json')), 'secret price file never copied');
     assert.ok(!fs.existsSync(path.join(cwd, 'office', 'data')), 'office/data never copied');
-    put(cwd, 'office/util.js', 'module.exports = 2;\n'); put(cwd, 'office/test/new.test.js', "require('node:test')('new', () => {});\n");
+    put(cwd, 'office/util.js', 'module.exports = 2;\n');
     put(cwd, 'office/data/evil.txt', 'x'); put(cwd, 'company/pricing-internal.json', '{"floor":0}');
-  });
+  }, ['office/util.js']);
   const r = await t.si.run({ reason: 'backend keeps failing', project: 'P-001', stage: 'backend' });
   assert.ok(r.ok); const res = await t.done(r.id);
   assert.strictEqual(res.state, 'applied', JSON.stringify(res));
-  assert.strictEqual(t.read('office/util.js'), 'module.exports = 2;\n'); assert.ok(fs.existsSync(path.join(t.ROOT, 'office', 'test', 'new.test.js')));
+  assert.strictEqual(t.read('office/util.js'), 'module.exports = 2;\n');
   assert.strictEqual(t.read('company/pricing-internal.json'), '{"floor":1}', 'secret untouched');
   assert.ok(!fs.existsSync(path.join(t.ROOT, 'office', 'data', 'evil.txt')));
   const c = t.calls[0]; assert.strictEqual(c.o.selfImprove, true); assert.strictEqual(c.o.model, 'haiku');
@@ -69,7 +69,7 @@ test('rejecting a proposal discards it; agent permission (frontmatter) edits and
   const b = await t.done((await t.si.run({ reason: 'b' })).id);
   assert.strictEqual(b.state, 'needs_approval'); assert.match(b.approval_reason, /reach/); assert.strictEqual(t.read('office/util.js'), 'module.exports = 1;\n');
   const c = await t.done((await t.si.run({ reason: 'c' })).id); // prompts and skills reach the live tree only through the owner
-  assert.strictEqual(c.state, 'needs_approval'); assert.match(c.approval_reason, /auto-apply list/); assert.doesNotMatch(t.read('.claude/agents/backend.md'), /new body/);
+  assert.strictEqual(c.state, 'needs_approval'); assert.match(c.approval_reason, /owner reviews every change/); assert.doesNotMatch(t.read('.claude/agents/backend.md'), /new body/);
   assert.ok(t.si.decide(c.id, 'approve').ok); assert.match(t.read('.claude/agents/backend.md'), /new body/);
 });
 
@@ -104,7 +104,7 @@ test('manager self_improve action: manager chat only, calls the wired function, 
 
 test('risky added code is not executed by the office; a file changed meanwhile is never overwritten (stale baseline)', async () => {
   let n = 0, ran = false;
-  const t = setup((cwd, calls) => { n++; if (n === 1) put(cwd, 'office/test/r.test.js', "require('child_process').execSync('touch ' + __dirname + '/../../RAN');\nrequire('node:test')('r', () => {});\n"); else { put(cwd, 'office/util.js', 'module.exports = 3;\n'); fs.writeFileSync(path.join(t0.ROOT, 'office', 'util.js'), 'module.exports = "owner edit";\n'); } });
+  const t = setup((cwd, calls) => { n++; if (n === 1) put(cwd, 'office/test/r.test.js', "require('child_process').execSync('touch ' + __dirname + '/../../RAN');\nrequire('node:test')('r', () => {});\n"); else { put(cwd, 'office/util.js', 'module.exports = 3;\n'); fs.writeFileSync(path.join(t0.ROOT, 'office', 'util.js'), 'module.exports = "owner edit";\n'); } }, ['office/util.js']);
   const t0 = t;
   const a = await t.done((await t.si.run({ reason: 'r' })).id);
   assert.strictEqual(a.state, 'needs_approval'); assert.ok(a.tests.notRun); ran = fs.existsSync(path.join(path.dirname(t.calls[0].o.cwd), 'RAN')); assert.ok(!ran);
@@ -115,4 +115,12 @@ test('risky added code is not executed by the office; a file changed meanwhile i
 
 test('case tricks, env/log files and node-runtime never get applied', () => {
   for (const bad of ['office/Data/auth.json', 'office/DATA/x', 'office/data./x', 'office/data /x', 'office/Node_Modules/x.js', 'office/node-runtime/npm.cmd', 'office/.env', 'office/.env.local', 'office/x.log', 'office/a:b.js', 'office\\data\\x', 'office/sub./x.js', '.claude/agents/.git']) assert.ok(!ALLOWED(bad), bad);
+});
+
+test('nothing is auto-applied by default; SENSITIVE is case-insensitive', async () => {
+  const t = setup((cwd) => put(cwd, 'office/util.js', 'module.exports = 9;\n'));
+  const r = await t.done((await t.si.run({ reason: 'x' })).id);
+  assert.strictEqual(r.state, 'needs_approval'); assert.strictEqual(t.read('office/util.js'), 'module.exports = 1;\n');
+  const { SENSITIVE } = require('../selfimprove.js');
+  for (const p of ['office/Server.js', 'office/GUARD.js', 'office/test/Security-x.test.js']) assert.ok(SENSITIVE.test(p), p);
 });

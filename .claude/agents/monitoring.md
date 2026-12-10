@@ -25,7 +25,7 @@ Only when the task says SELF_IMPROVE_MODE (the office starts it when a stage kee
 2. Fix with the smallest change, only in `.claude/agents/*.md`, `skills/*/SKILL.md` (and its references) or `office/` (never `office/data/`, `company/pricing-internal.json`, `.git/`).
 3. After EVERY edit run `node --test office/test/*.test.js`; add a test that proves the fix. Report failures honestly; never skip or weaken a test to get green.
 4. Write `self-improve-report.json` (diagnosis, files_changed, tests, fixed). Do not write monitoring/stage.json.
-5. If the change touches `office/server.js`, `office/guard.js` (or shellrules/pipeline/manager) or agent permissions (`tools`/`disallowedTools`), finish with `status: needs_approval`: say so in the report with the diff summary and test result. The office enforces it: such changes are never applied without the owner's button.
+5. If the change touches `office/server.js`, `office/guard.js` (or shellrules/pipeline/manager) or agent permissions (`tools`/`disallowedTools`), finish with `status: needs_approval`: say so in the report with the diff summary and test result. The office enforces it: every self-improve change is applied only after the owner's button, with your diff and the office's own test result.
 Never run git push, curl, wget, PowerShell or anything outside that list; never read or print pricing-internal.json.
 
 ## Rules

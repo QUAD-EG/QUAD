@@ -14,10 +14,11 @@ const cp = require('child_process');
 const AGENT = 'monitoring'; // the only employee that may ever run in this mode
 // What may change at all (relative, forward slashes). office/data is never part of it.
 const ALLOWED = (rel) => /^(\.claude\/agents\/[\w.-]+\.md|skills\/.+|office\/(?!data\/|node_modules\/|node-runtime\/).+)$/i.test(rel) && !/(^|\/)\.\.?(\/|$)/.test(rel) && !/(^|\/)[^/]*[. ](?=\/|$)/.test(rel) && !/[:\\]/.test(rel) && !/(^|\/)\.(git|env)/i.test(rel) && !/\.(log|key|pem)$/i.test(rel) && !/pricing[-_. ]?internal|owner[-_. ]?margin/i.test(rel);
-// Only this narrow set is ever applied without the owner: plain office helper modules (not server/guard/etc.) and NEW test files.
-const AUTO = (f) => !f.deleted && (/^office\/[\w-]+\.js$/.test(f.path) && !SENSITIVE.test(f.path) && !/pricing/i.test(f.path) || f.isNew && /^office\/test\/[\w-]+\.test\.js$/.test(f.path) && !SENSITIVE.test(f.path));
+// Nothing is applied without the owner by default: every helper under office/ holds approval, spawn or network logic. A deployment may
+// name pure helper files here (option autoFiles); deletions and risky code are never auto-applied.
+const AUTO = (f, list) => !f.deleted && (list || []).includes(f.path) && !SENSITIVE.test(f.path) && !/pricing/i.test(f.path);
 // Server code, guard, permissions and the tests that prove them: the owner decides.
-const SENSITIVE = /^office\/(server|guard|shellrules|pipeline|manager|auth|tokenstore|launcher|remote|updater|gitshell|ghauth|selfimprove|tailscale)\.js$|^office\/test\/(agents-guard|security[\w-]*|hardening|secret-lock|cli-rules|auth|tokenstore|selfimprove)[\w.-]*\.js$/;
+const SENSITIVE = /^office\/(server|guard|shellrules|pipeline|manager|auth|tokenstore|launcher|remote|updater|gitshell|ghauth|selfimprove|tailscale)\.js$|^office\/test\/(agents-guard|security[\w-]*|hardening|secret-lock|cli-rules|auth|tokenstore|selfimprove)[\w.-]*\.js$/i;
 // Added lines that give code reach outside the folder: reviewed by the owner too.
 const RISKY = /child_process|pricing[-_. ]?internal|require\(\s*['"](?:node:)?(?:https?|net|dgram|tls|http2|worker_threads|vm)['"]|\bfetch\s*\(|process\.env|\.\.[\\/]\.\.[\\/]|\bspawn|\bexecSync|\beval\s*\(|new Function/;
 const SECRET_TESTS = ['pricing.test.js'];
@@ -37,7 +38,7 @@ function walk(base, rootRel, out) { // regular files only (symlinks are ignored 
 }
 function listTracked(base, roots) { const out = []; for (const r of roots) walk(base, r, out); return out; }
 
-function createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentsRel, agentModel, say, childEnv, untrusted }) {
+function createSelfImprove({ autoFiles = [], ROOT, DATA, iso, runOnce, agentBody, agentsRel, agentModel, say, childEnv, untrusted }) {
   const OUT = path.join(DATA, 'self-improve');
   const AG = agentsRel || '.claude/agents';
   const roots = [AG, 'skills', 'office'];
@@ -93,7 +94,7 @@ function createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentsRel, age
     if (SENSITIVE.test(f.path)) return 'touches server/guard/permissions/security tests';
     if (/^\.claude\/agents\//.test(f.path) && frontMatter(f.content) !== frontMatter(f.oldText)) return 'changes agent permissions (frontmatter)';
     if (f.added.some((l) => RISKY.test(l))) return 'adds code with process, network or secret-file reach';
-    if (!AUTO(f)) return 'outside the auto-apply list (owner reviews skills, agent prompts, UI, config and existing tests)';
+    if (!AUTO(f, autoFiles)) return 'owner reviews every change (skills, agent prompts, office code, tests)';
     return null;
   }
   function applyFiles(files) { // validated again here, also on owner approval
@@ -175,6 +176,7 @@ function createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentsRel, age
           rec.summary = 'محتاج موافقتك قبل التطبيق';
           return;
         }
+        for (const f of files) { let cur = null; try { cur = sha(fs.readFileSync(path.join(ROOT, f.path))); } catch { /* new */ } if (cur !== (baseline[f.path] || null)) throw new Error('الملف ' + f.path + ' اتغيّر أثناء الاختبار، فمفيش حاجة اتطبّقت'); }
         applyFiles(files); rec.state = 'applied'; rec.applied_at = iso(); rec.summary = `اتطبّق ${files.length} ملف والاختبارات نجحت (${rec.tests.summary})`;
       } catch (e) { rec.state = 'failed'; rec.summary = 'خطأ: ' + one(e.message); }
       finally {

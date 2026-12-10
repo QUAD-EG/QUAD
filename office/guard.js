@@ -26,7 +26,7 @@ function checkBash(cmd, env) {
   if (typeof cmd !== 'string' || !cmd || cmd.includes('\0')) return 'bad command';
   if (env.QUAD_GUARD_SELF_IMPROVE === '1') return checkSelfImproveBash(cmd); // wins over every other flag, secret access included
   if (env.QUAD_GUARD_ALLOW_SECRET === '1') return null;
-  cmd = cmd.replace(/\/dev\/null/g, 'NUL_');
+  cmd = cmd.replace(/\/dev\/null(?![\w.\/-])/g, 'NUL_');
   if (SECRET_NAME.test(cmd) || /(^|[\s/\\'"=])company[\\/]/i.test(cmd)) return 'secret price files are off limits for this employee';
   if (/(^|[\s;&|<>('"=:])\.\.([\\/\s;&|<>)'"]|$)/.test(cmd)) return 'shell commands must stay inside the project folder (no ..)';
   if (/(^|[\s;&|<>('"=])(\/|\\|~|[A-Za-z]:[\\/])/.test(cmd)) return 'shell commands must use relative paths inside the project folder';
@@ -35,12 +35,63 @@ function checkBash(cmd, env) {
   return null;
 }
 
+const NODE_FLAG = /^--(test[\w-]*(=\S*)?|no-warnings|trace-warnings|enable-source-maps|max-old-space-size=\d+|stack-trace-limit=\d+)$/;
+const PY_FLAG = /^-(u|B|W\S+|X\S+|\d(\.\d+)?)$/;
+const NPM_FLAG = /^(--save|--save-dev|--save-exact|--no-save|-D|-S|-E|--no-audit|--no-fund|--ignore-scripts|--silent|--if-present|--no-install|--offline|--prefer-offline|--legacy-peer-deps|--production|--package-lock-only|--omit=\w+|--include=\w+|--loglevel=\w+|--workspace=[\w./-]+|-w)$/;
+const PIP_FLAG = /^(--no-cache-dir|-q|--quiet|-U|--upgrade|--no-deps|-r|-e|--disable-pip-version-check)$/;
+const LOCAL_BINS = ['tsc', 'jest', 'vitest', 'eslint', 'prettier', 'tsx', 'mocha', 'playwright', 'ts-node', 'webpack', 'vite', 'next', 'nodemon'];
+// Per-segment argument rules. Flags are matched against allowlists (abbreviations, glued values and combined short flags
+// cannot slip through), and any token that starts with / \ ~ or a drive letter once its flag prefix is stripped is an outside path.
+function checkSegmentArgs(seg, word, BAD) {
+  const toks = seg.split(' '), cmd = toks[0];
+  for (let i = 1; i < toks.length; i++) {
+    const t = toks[i], r = t.replace(/^-{1,2}[\w-]*=?/, '').replace(/^@/, '');
+    if (/^([\\/~]|[A-Za-z]:)/.test(r) || /@[\\/~]/.test(t)) return 'shell commands must use relative paths inside the project folder';
+    if (/NUL_/.test(t) && !(/^[0-9]?>>?NUL_$/.test(t) || (t === 'NUL_' && /^[0-9]?>>?$/.test(toks[i - 1] || '')))) return 'only redirecting to /dev/null is allowed';
+  }
+  if (/(^|\s)(deploy|publish\w*|release|--user|--target|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|--global-settings|--script-shell|http\.server|smtplib)(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
+  if (cmd === 'cd') return /^cd [\w][\w./-]*$/.test(seg) ? null : 'cd needs one relative folder';
+  if (cmd === 'node') {
+    for (const t of toks.slice(1)) { if (!t.startsWith('-')) break; if (!NODE_FLAG.test(t)) return 'that node option is not allowed'; }
+    return null;
+  }
+  if (/^(python3?|py)$/.test(cmd)) {
+    if (toks[1] === '-m') return /^(pytest|unittest|venv)$/.test(toks[2] || '') ? null : 'python -m is limited to pytest, unittest and venv';
+    for (const t of toks.slice(1)) { if (!t.startsWith('-')) break; if (!PY_FLAG.test(t)) return 'that python option is not allowed'; }
+    return toks[1] && toks[1] !== '-' ? null : 'python needs a script file';
+  }
+  if (/^(mvn|gradle|\.\/gradlew|gradlew|\.\/mvnw|mvnw|mvnw\.cmd|gradlew\.bat)$/.test(cmd) && (/(upload|push|sign|settings)/i.test(seg) || toks.some((t) => /^-g?s/.test(t) && !/^-(q|ntp)/.test(t)) || /-D\w*(repo|wagon|proxy)/i.test(seg))) return 'that build option is not allowed for shell employees';
+  if (cmd === 'npm' || cmd === 'npx') {
+    const sub = cmd === 'npm' ? toks[1] : null;
+    if (cmd === 'npm' && !/^(test|run|ci|install|i|add|exec|ls)$/.test(sub || '')) return 'npm subcommand not allowed';
+    let after = false, i = 2; if (cmd === 'npx') i = 1;
+    const isExec = cmd === 'npx' || sub === 'exec';
+    let name = null;
+    for (; i < toks.length; i++) {
+      const t = toks[i];
+      if (t === '--') { after = true; continue; }
+      if (after) break;
+      if (t.startsWith('-')) { if (!NPM_FLAG.test(t)) return 'that npm option is not allowed'; continue; }
+      if (isExec && !name) { name = t; break; }
+    }
+    if (isExec) {
+      if (!name) return 'npx needs a command';
+      if (BAD.some((x) => word(name, x.trim()))) return 'npx may not launch that command';
+      if (!LOCAL_BINS.includes(name) && !/(^|\s)--(no-install|offline)(\s|$)/.test(seg)) return 'npx runs only well-known local tools or needs --no-install';
+    }
+    if (/^(install|i|add|ci)$/.test(sub || '')) for (const t of toks.slice(2)) { if (t.startsWith('-')) continue; if (/\.(tgz|tar|zip|gz)$/i.test(t) || /^[\w.-]+\/[\w.-]+$/.test(t) || /(^|@)(file|link|git|github|http)/i.test(t)) return 'unsafe npm install'; }
+    return null;
+  }
+  if (/^(pip3?)$/.test(cmd)) { for (const t of toks.slice(2)) if (t.startsWith('-') && !PIP_FLAG.test(t)) return 'that pip option is not allowed'; }
+  return null;
+}
+
 // Strict allowlist for shell employees (QUAD_GUARD_SHELL=1): every &&, ||, ;, | segment must start with a SAFE command
 // (office/shellrules.js) and none with a BAD one. No quotes, backslashes, globs, brackets, subshells or ".." anywhere, so
 // obfuscation (c""url, .[.], pric*) and escapes cannot reach a different command or path.
 function checkShellAllowlist(cmd) {
   const { SAFE, BAD } = require('./shellrules.js');
-  const c = cmd.replace(/\/dev\/null/g, 'NUL_');
+  const c = cmd.replace(/\/dev\/null(?![\w.\/-])/g, 'NUL_');
   if (/['"\\*?\[\]()<>{}:\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
   if (/\.\./.test(c)) return 'shell commands must stay inside the project folder (no ..)';
   if (/:\/\/|git\+|(^|[\s/])company([\s/;&|]|$)/i.test(c)) return 'urls and the company folder are off limits in shell commands';
@@ -50,12 +101,7 @@ function checkShellAllowlist(cmd) {
     seg = seg.replace(/2>&1/g, '').replace(/\s+/g, ' ').trim();
     if (!seg) return 'empty command segment';
     if (BAD.some((x) => word(seg, x.trim())) || !SAFE.some((x) => word(seg, x))) return 'command not allowed for this employee: ' + seg.split(' ')[0];
-    if (/^(node|npx|npm exec|python3?|py)\b/.test(seg) && (/(^|\s)(--eval|--print|--call|--package)(\s|=|$)/.test(seg) || /(^|\s)-[a-zA-Z]*[epcm][a-zA-Z]*(\s|=|$)/.test(seg) && !/^(python3?|py) -m (pytest|unittest|venv)( |$)/.test(seg))) return 'inline code execution is not allowed';
-    if (/^(npx|npm exec)\b/.test(seg)) { const rest = seg.replace(/^(npx|npm exec)\s+/, '').split(' ').filter((w) => w && w !== '--' && !/^-/.test(w)); if (!rest.length || BAD.some((x) => word(rest.join(' '), x.trim()))) return 'npx/npm exec may not launch that command'; }
-    if (/^cd( |$)/.test(seg) && !/^cd [\w][\w./-]*$/.test(seg)) return 'cd needs one relative folder';
-    if (/(^|\s)(deploy|publish\w*|release|--user|--target|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|http\.server|smtplib)(\s|=|$)/.test(seg) || (/^(mvn|gradle|\.\/gradlew|gradlew|\.\/mvnw|mvnw)\b/.test(seg) && /(^|\s)-s(\s|$)/.test(seg)) || (/^(pip3?|python3? -m pip) install\b/.test(seg) && /(^|\s)-i(\s|$)/.test(seg))) return 'that option is not allowed for shell employees';
-    if (/^npm (install|ci)\b/.test(seg) && /(^|\s)(-g|--global|--prefix|--registry)\b|@[\w-]+\/[^\s]*:|(^|\s)(file|link):/.test(seg)) return 'unsafe npm install';
-    if (/^npm (install|ci|i|add)\b/.test(seg) && seg.split(' ').slice(2).some((w) => !/^-/.test(w) && (/\.(tgz|tar|zip|gz)$/i.test(w) || /^[\w.-]+\/[\w.-]+$/.test(w) && !w.startsWith('@')))) return 'unsafe npm install';
+    const why = checkSegmentArgs(seg, word, BAD); if (why) return why;
   }
   return null;
 }
@@ -101,6 +147,7 @@ function check(call, env = process.env) {
   if (deny.some((d) => inside(full, d))) return `${path.basename(full)} is off limits for this employee`;
   // a search over a folder that contains a denied file would print its contents (Grep/Glob with any pattern)
   if (tool === 'Glob' || tool === 'Grep') if (deny.some((d) => inside(d, full) && /pricing-internal|owner-margin/i.test(path.basename(d)))) return `${path.basename(full)} contains files that are off limits; search a narrower folder`;
+  if (mode === 'write' && !selfImprove && (/(^|[\\/])\.git([\\/]|$)/i.test(full) || /(^|[\\/])(\.npmrc|\.pnpmrc|\.yarnrc|pip\.conf|settings\.xml|\.mavenrc|gradle\.properties)$/i.test(full))) return `${path.basename(full)} is off limits for this employee`;
   const roots = mode === 'write' ? writes : reads.concat(writes);
   if (!roots.some((r) => inside(full, r))) return `${mode} outside this employee's allowed folders`;
   return null;
