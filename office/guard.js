@@ -44,13 +44,18 @@ function checkShellAllowlist(cmd) {
   if (/['"\\*?\[\]()<>{}:\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
   if (/\.\./.test(c)) return 'shell commands must stay inside the project folder (no ..)';
   if (/:\/\/|git\+|(^|[\s/])company([\s/;&|]|$)/i.test(c)) return 'urls and the company folder are off limits in shell commands';
+  const c2 = c.replace(/2>&1/g, ' ');
   const word = (seg, x) => seg === x || seg.startsWith(x + ' ');
-  for (let seg of c.split(/&&|\|\||[;|]/)) {
+  for (let seg of c2.split(/&&|\|\||[;|&]/)) {
     seg = seg.replace(/2>&1/g, '').replace(/\s+/g, ' ').trim();
     if (!seg) return 'empty command segment';
     if (BAD.some((x) => word(seg, x.trim())) || !SAFE.some((x) => word(seg, x))) return 'command not allowed for this employee: ' + seg.split(' ')[0];
-    if (/^(node|npx|npm exec|python3?|py)\b/.test(seg) && /(^|\s)(-e|-p|-c|--eval|--print|--call|--package)(\s|=|$)/.test(seg)) return 'inline code execution is not allowed';
+    if (/^(node|npx|npm exec|python3?|py)\b/.test(seg) && (/(^|\s)(--eval|--print|--call|--package)(\s|=|$)/.test(seg) || /(^|\s)-[a-zA-Z]*[epcm][a-zA-Z]*(\s|=|$)/.test(seg) && !/^(python3?|py) -m (pytest|unittest|venv)( |$)/.test(seg))) return 'inline code execution is not allowed';
+    if (/^(npx|npm exec)\b/.test(seg)) { const rest = seg.replace(/^(npx|npm exec)\s+/, '').split(' ').filter((w) => w && w !== '--' && !/^-/.test(w)); if (!rest.length || BAD.some((x) => word(rest.join(' '), x.trim()))) return 'npx/npm exec may not launch that command'; }
+    if (/^cd( |$)/.test(seg) && !/^cd [\w][\w./-]*$/.test(seg)) return 'cd needs one relative folder';
+    if (/(^|\s)(deploy|publish\w*|release|--user|--target|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|http\.server|smtplib)(\s|=|$)/.test(seg) || (/^(mvn|gradle|\.\/gradlew|gradlew|\.\/mvnw|mvnw)\b/.test(seg) && /(^|\s)-s(\s|$)/.test(seg)) || (/^(pip3?|python3? -m pip) install\b/.test(seg) && /(^|\s)-i(\s|$)/.test(seg))) return 'that option is not allowed for shell employees';
     if (/^npm (install|ci)\b/.test(seg) && /(^|\s)(-g|--global|--prefix|--registry)\b|@[\w-]+\/[^\s]*:|(^|\s)(file|link):/.test(seg)) return 'unsafe npm install';
+    if (/^npm (install|ci|i|add)\b/.test(seg) && seg.split(' ').slice(2).some((w) => !/^-/.test(w) && (/\.(tgz|tar|zip|gz)$/i.test(w) || /^[\w.-]+\/[\w.-]+$/.test(w) && !w.startsWith('@')))) return 'unsafe npm install';
   }
   return null;
 }
@@ -67,13 +72,13 @@ const SI_CMDS = [
 function checkSelfImproveBash(cmd) {
   const c = cmd.trim();
   if (SECRET_NAME.test(c) || /(^|[\s/\\])company([\s/\\]|$)/i.test(c)) return 'secret price files are off limits for this employee';
-  if (/(^|[\s/\\])\.git([\s/\\]|$)/.test(c) || /office[\/\\]data/i.test(c)) return 'the .git and office/data folders are off limits';
+  if (/(^|[\s/\\])\.git([\s/\\]|$)/i.test(c) || /office[\/\\]data/i.test(c)) return 'the .git and office/data folders are off limits';
   if (/\.\./.test(c) || /:\/\//.test(c)) return 'shell commands must stay inside the working folder (no .. or urls)';
   if (!SI_CMDS.some((re) => re.test(c))) return 'self-improve mode allows only: node --test office/test/<file>.test.js, node office/check-syntax.js, git status, git diff';
   return null;
 }
 // Paths that stay closed in self-improve mode even inside the allowed folders.
-const SI_HARD = (full) => /(^|[\\/])\.git([\\/]|$)/.test(full) || /[\\/]office[\\/]data([\\/]|$)/.test(full) || /[\\/]company([\\/]|$)/.test(full) && SECRET_NAME.test(full);
+const SI_HARD = (full) => /(^|[\\/])\.git([\\/]|$)/i.test(full) || /[\\/]office[\\/]data([\\/]|$)/i.test(full) || /(^|[\\/])[^\\/]*[. ](?=[\\/]|$)/.test(full) || /[\\/]company([\\/]|$)/.test(full) && SECRET_NAME.test(full);
 
 // returns null when allowed, else a reason string
 function check(call, env = process.env) {

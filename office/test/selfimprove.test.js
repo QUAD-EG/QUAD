@@ -31,13 +31,13 @@ test('safe fix: runs in a scratch copy without secrets/office-data, tests pass, 
   const t = setup((cwd) => {
     assert.ok(!fs.existsSync(path.join(cwd, 'company', 'pricing-internal.json')), 'secret price file never copied');
     assert.ok(!fs.existsSync(path.join(cwd, 'office', 'data')), 'office/data never copied');
-    put(cwd, 'skills/x/SKILL.md', 'rule one\nrule two\n'); put(cwd, 'office/util.js', 'module.exports = 2;\n');
+    put(cwd, 'office/util.js', 'module.exports = 2;\n'); put(cwd, 'office/test/new.test.js', "require('node:test')('new', () => {});\n");
     put(cwd, 'office/data/evil.txt', 'x'); put(cwd, 'company/pricing-internal.json', '{"floor":0}');
   });
   const r = await t.si.run({ reason: 'backend keeps failing', project: 'P-001', stage: 'backend' });
   assert.ok(r.ok); const res = await t.done(r.id);
   assert.strictEqual(res.state, 'applied', JSON.stringify(res));
-  assert.strictEqual(t.read('skills/x/SKILL.md'), 'rule one\nrule two\n'); assert.strictEqual(t.read('office/util.js'), 'module.exports = 2;\n');
+  assert.strictEqual(t.read('office/util.js'), 'module.exports = 2;\n'); assert.ok(fs.existsSync(path.join(t.ROOT, 'office', 'test', 'new.test.js')));
   assert.strictEqual(t.read('company/pricing-internal.json'), '{"floor":1}', 'secret untouched');
   assert.ok(!fs.existsSync(path.join(t.ROOT, 'office', 'data', 'evil.txt')));
   const c = t.calls[0]; assert.strictEqual(c.o.selfImprove, true); assert.strictEqual(c.o.model, 'haiku');
@@ -68,8 +68,9 @@ test('rejecting a proposal discards it; agent permission (frontmatter) edits and
   assert.strictEqual(t.si.get(a.id).state, 'rejected');
   const b = await t.done((await t.si.run({ reason: 'b' })).id);
   assert.strictEqual(b.state, 'needs_approval'); assert.match(b.approval_reason, /reach/); assert.strictEqual(t.read('office/util.js'), 'module.exports = 1;\n');
-  const c = await t.done((await t.si.run({ reason: 'c' })).id); // body-only edit of an agent is a normal verified change
-  assert.strictEqual(c.state, 'applied'); assert.match(t.read('.claude/agents/backend.md'), /new body/);
+  const c = await t.done((await t.si.run({ reason: 'c' })).id); // prompts and skills reach the live tree only through the owner
+  assert.strictEqual(c.state, 'needs_approval'); assert.match(c.approval_reason, /auto-apply list/); assert.doesNotMatch(t.read('.claude/agents/backend.md'), /new body/);
+  assert.ok(t.si.decide(c.id, 'approve').ok); assert.match(t.read('.claude/agents/backend.md'), /new body/);
 });
 
 test('red tests: nothing is applied; deletions wait; only one run at a time; empty reason refused', async () => {
@@ -99,4 +100,19 @@ test('manager self_improve action: manager chat only, calls the wired function, 
   assert.match(await m.execAction({ type: 'self_improve', project: '../x' }, 'manager'), /^✖/);
   assert.match(await m.execAction({ type: 'self_improve', project: 'P-001' }, 'meet-123'), /^✖/);
   assert.strictEqual(calls.length, 1);
+});
+
+test('risky added code is not executed by the office; a file changed meanwhile is never overwritten (stale baseline)', async () => {
+  let n = 0, ran = false;
+  const t = setup((cwd, calls) => { n++; if (n === 1) put(cwd, 'office/test/r.test.js', "require('child_process').execSync('touch ' + __dirname + '/../../RAN');\nrequire('node:test')('r', () => {});\n"); else { put(cwd, 'office/util.js', 'module.exports = 3;\n'); fs.writeFileSync(path.join(t0.ROOT, 'office', 'util.js'), 'module.exports = "owner edit";\n'); } });
+  const t0 = t;
+  const a = await t.done((await t.si.run({ reason: 'r' })).id);
+  assert.strictEqual(a.state, 'needs_approval'); assert.ok(a.tests.notRun); ran = fs.existsSync(path.join(path.dirname(t.calls[0].o.cwd), 'RAN')); assert.ok(!ran);
+  assert.ok(t.si.decide(a.id, 'reject').ok);
+  const b = await t.done((await t.si.run({ reason: 's' })).id);
+  assert.strictEqual(b.state, 'failed'); assert.match(b.summary, /اتغيّرت/); assert.strictEqual(t.read('office/util.js'), 'module.exports = "owner edit";\n');
+});
+
+test('case tricks, env/log files and node-runtime never get applied', () => {
+  for (const bad of ['office/Data/auth.json', 'office/DATA/x', 'office/data./x', 'office/data /x', 'office/Node_Modules/x.js', 'office/node-runtime/npm.cmd', 'office/.env', 'office/.env.local', 'office/x.log', 'office/a:b.js', 'office\\data\\x', 'office/sub./x.js', '.claude/agents/.git']) assert.ok(!ALLOWED(bad), bad);
 });
