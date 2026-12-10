@@ -286,7 +286,7 @@ function statusOf(n, d, s, pa) {
   const state = s.state || 'unknown';
   if (state === 'done') return { kind: 'done', reason_ar: 'كل المراحل اتنفّذت' };
   if (state === 'waiting_approval' || state === 'needs_approval') return { kind: 'waiting', reason_ar: (pa && (pa.reason || pa.summary_ar)) || 'مستني موافقتك' };
-  if (state === 'failed') return { kind: 'failed', reason_ar: failReason(d, s.stages) };
+  if (state === 'failed') return { kind: 'failed', reason_ar: isObj(s.halted) && s.halted.reason_ar ? String(s.halted.reason_ar) : failReason(d, s.stages) };
   if (state === 'running') {
     if (pipeline.isRunning(n)) return { kind: 'running', reason_ar: s.repairing ? `بيتصلّح بواسطة مسؤول المراقبة والتحسين (${s.repairing.stage}، محاولة ${s.repairing.attempt}/${s.repairing.max})` : 'الموظفين شغّالين دلوقتي' };
     return { kind: 'stopped', reason_ar: 'الشغل وقف في النص (غالبًا المكتب اتقفل). دوس كمّل' };
@@ -305,7 +305,7 @@ function projects() {
     let title = null;
     try { title = [...readText(path.join(d, 'input', 'request.txt'))].slice(0, 80).join('') || null; } catch { /* ignore */ }
     const pa = isObj(s.pending_approval) ? pendingInfo(n, d, s.pending_approval) : null;
-    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
+    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa), tokens: pipeline.totals(s), budget: { project: pipeline.budget.project, stage: pipeline.budget.stage } };
   });
 }
 
@@ -440,7 +440,16 @@ function agentModel(role) {
   try { const m = /^model:\s*(\w+)/m.exec((/^---\r?\n([\s\S]*?)\r?\n---/.exec(readText(path.join(AGENTS_DIR(), role + '.md'))) || [])[1] || ''); return m && MODELS.includes(m[1]) ? m[1] : 'haiku'; } catch { return 'haiku'; }
 }
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false } = {}) {
+// Running employee processes by tag (project id), so the stop button can kill them.
+const KIDS = new Map();
+function killTag(tag) { const set = KIDS.get(tag); let n = 0; if (set) for (const k of Array.from(set)) { try { k(); n++; } catch { /* gone */ } } return n; }
+// True when office code files on disk are newer than the running server (an update landed but the office was not restarted).
+const BOOT_MS = Date.now();
+function codeStale() {
+  for (const f of ['pipeline.js', 'server.js', 'shellrules.js', 'guard.js']) { try { if (fs.statSync(path.join(__dirname, f)).mtimeMs > BOOT_MS + 2000) return true; } catch { /* missing */ } }
+  return false;
+}
+function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, tag = null } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
@@ -470,8 +479,9 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
         { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { return resolve({ ok: false, err: e.message }); }
     let out = '', errOut = '', done = false;
-    const end = (r) => { if (!done) { done = true; resolve(r); } };
+    const end = (r) => { if (!done) { done = true; if (tag && KIDS.get(tag)) KIDS.get(tag).delete(killTree); resolve(r); } };
     const killTree = () => { if (process.platform === 'win32' && child.pid) require('child_process').spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true }); else child.kill(); };
+    if (tag) { if (!KIDS.has(tag)) KIDS.set(tag, new Set()); KIDS.get(tag).add(killTree); }
     const timer = setTimeout(() => { killTree(); end({ ok: false, err: 'timeout' }); }, timeoutMs);
     child.stdout.on('data', (c) => { if (out.length < 2000000) out += c; });
     child.stderr.on('data', (c) => { errOut = (errOut + c).slice(-500); });
@@ -521,6 +531,9 @@ const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
   pricingFile: PRICING, agentModel,
   runAgent: (prompt, o) => runOnce(prompt, Object.assign({}, o, { write: true, json: true })),
+  killRuns: (tag) => killTag(tag),
+  shellReady: () => { const g = gitshell.status(); return g.needed && g.phase === 'error' && !gitshell.bashPath() ? { ok: false, why: g.error || 'Git Bash ناقص' } : { ok: true }; },
+  codeStale,
 });
 
 // Daily routine and monthly report run inside the office (drafts only, written under company/).
@@ -934,10 +947,10 @@ function handle(req, res) {
     if (method === 'POST' && sm) {
       return readBody(req, res, (data) => { const r = selfImprove.decide(sm[1], isObj(data) ? data.action : ''); send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); });
     } }
-  const pm = /^\/api\/projects\/(P-\d+)\/(start|decision)$/.exec(urlPath);
+  const pm = /^\/api\/projects\/(P-\d+)\/(start|decision|stop)$/.exec(urlPath);
   if (method === 'POST' && pm) {
     return readBody(req, res, (data) => {
-      const r = pm[2] === 'start' ? pipeline.start(pm[1]) : pipeline.approve(pm[1], isObj(data) ? data.action : '', isObj(data) ? data.text : '', 'office-ui');
+      const r = pm[2] === 'start' ? pipeline.start(pm[1]) : pm[2] === 'stop' ? pipeline.stop(pm[1]) : pipeline.approve(pm[1], isObj(data) ? data.action : '', isObj(data) ? data.text : '', 'office-ui');
       send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] });
     });
   }

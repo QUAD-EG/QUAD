@@ -148,6 +148,14 @@
     return ul;
   }
   var KIND = { running: ['🟢 شغّال', 'st-run'], stopped: ['🟠 واقف', 'st-wait'], waiting: ['🟡 مستني', 'st-wait'], failed: ['🔴 فشل', 'st-fail'], done: ['✅ خلص', 'st-done'], queued: ['⚪ لسه ما بدأش', 'st-none'] };
+  function fmtK(n) { return n >= 1000 ? Math.round(n / 1000) + ' ألف' : String(n); }
+  function tokenLine(p) {
+    var tk = p.tokens || {}, by = tk.by_stage || {}, names = Object.keys(by);
+    var d = el('details', { 'class': 'pj-tokens' }, [el('summary', { text: 'التوكنز المصروفة: ' + fmtK(tk.total || 0) + (p.budget ? ' (حد الجلسة ' + fmtK(p.budget.project) + ' / المرحلة ' + fmtK(p.budget.stage) + ')' : '') })]);
+    names.forEach(function (n) { d.appendChild(el('div', { text: (nameOf(n.split(':')[0]) || n) + (n.indexOf(':') > 0 ? ' (' + n.split(':')[1] + ')' : '') + ': ' + fmtK(by[n]) })); });
+    if (!names.length) d.appendChild(el('div', { text: 'لسه مفيش صرف.' }));
+    return d;
+  }
   function statusLine(p) {
     var s = p.status || { kind: 'queued', reason_ar: '' }, k = KIND[s.kind] || KIND.queued, who = s.kind === 'running' && p.current_stage ? ' (' + (nameOf(p.current_stage) || p.current_stage) + ')' : '';
     return el('div', { 'class': 'pj-status ' + k[1], role: 'status' }, [el('strong', { text: k[0] + who }), el('span', { text: ' ' + (s.reason_ar || '') })]);
@@ -188,7 +196,13 @@
           if (p.pending) card.appendChild(pendingBlock(p));
           card.appendChild(p.pending ? gateBlock(p.id, loadProjects) : cmdBlock(p.id));
         }
+        if (p.tokens) card.appendChild(tokenLine(p));
         var sk = p.status && p.status.kind;
+        if (sk === 'running') {
+          var stp = el('button', { type: 'button', 'class': 'pj-stop', text: 'إيقاف المشروع' });
+          stp.onclick = function () { if (stp.disabled) return; stp.disabled = true; post('/api/projects/' + encodeURIComponent(p.id) + '/stop').then(function () { stp.textContent = 'بيتوقّف…'; setTimeout(loadProjects, 1500); }, function (e) { stp.textContent = e.message; stp.disabled = false; }); };
+          card.appendChild(stp);
+        }
         if (sk === 'queued' || sk === 'failed' || sk === 'stopped') {
           var go = el('button', { type: 'button', text: sk === 'queued' ? 'ابدأ المشروع' : 'حاول تاني (كمّل من اللي وقف)' });
           go.onclick = function () { if (go.disabled) return; go.disabled = true; post('/api/projects/' + encodeURIComponent(p.id) + '/start').then(loadProjects, function (e) { go.textContent = e.message; go.disabled = false; }); };
