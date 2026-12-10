@@ -49,37 +49,41 @@ function checkSegmentArgs(seg, word, BAD) {
     if (/^([\\/~]|[A-Za-z]:)/.test(r) || /@[\\/~]/.test(t)) return 'shell commands must use relative paths inside the project folder';
     if (/NUL_/.test(t) && !(/^[0-9]?>>?NUL_$/.test(t) || (t === 'NUL_' && /^[0-9]?>>?$/.test(toks[i - 1] || '')))) return 'only redirecting to /dev/null is allowed';
   }
-  if (/(^|\s)(deploy|publish\w*|release|--user|--target|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|--global-settings|--script-shell|http\.server|smtplib)(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
+  if (/(^|\s)(deploy|publish\w*|release|--user|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|--global-settings|--script-shell|http\.server|smtplib)(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
+  if (/^(pip3?|mvn|mvnw)$/.test(cmd) && /(^|\s)--target(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
+  if (/^(cp|mv|mkdir)$/.test(cmd) && toks.slice(1).some((t) => /(^|\/)\.git(\/|$)/i.test(t) || /(^|\/)(\.npmrc|\.pnpmrc|\.yarnrc|pip\.conf|settings\.xml|\.mavenrc|gradle\.properties)$/i.test(t))) return 'config files that make commands run programs are off limits';
   if (cmd === 'cd') return /^cd [\w][\w./-]*$/.test(seg) ? null : 'cd needs one relative folder';
   if (cmd === 'node') {
     for (const t of toks.slice(1)) { if (!t.startsWith('-')) break; if (!NODE_FLAG.test(t)) return 'that node option is not allowed'; }
     return null;
   }
   if (/^(python3?|py)$/.test(cmd)) {
-    if (toks[1] === '-m') return /^(pytest|unittest|venv)$/.test(toks[2] || '') ? null : 'python -m is limited to pytest, unittest and venv';
-    for (const t of toks.slice(1)) { if (!t.startsWith('-')) break; if (!PY_FLAG.test(t)) return 'that python option is not allowed'; }
+    for (let i = 1; i < toks.length && toks[i].startsWith('-'); i++) {
+      if (toks[i] === '-m') return /^(pytest|unittest|venv)$/.test(toks[i + 1] || '') ? null : 'python -m is limited to pytest, unittest and venv';
+      if (!PY_FLAG.test(toks[i])) return 'that python option is not allowed';
+    }
     return toks[1] && toks[1] !== '-' ? null : 'python needs a script file';
   }
-  if (/^(mvn|gradle|\.\/gradlew|gradlew|\.\/mvnw|mvnw|mvnw\.cmd|gradlew\.bat)$/.test(cmd) && (/(upload|push|sign|settings)/i.test(seg) || toks.some((t) => /^-g?s/.test(t) && !/^-(q|ntp)/.test(t)) || /-D\w*(repo|wagon|proxy)/i.test(seg))) return 'that build option is not allowed for shell employees';
+  if (/^(mvn|gradle|\.\/gradlew|gradlew|\.\/mvnw|mvnw|mvnw\.cmd|gradlew\.bat)$/.test(cmd) && (toks.slice(1).some((t) => /^(-{0,2}[\w:.-]*)?(upload|push|sign|settings|scan)[\w:.-]*$/i.test(t) && !/^-D/.test(t) || /^-g?s/.test(t) && !/^-(q|ntp)/.test(t) || /^-D[\w.]*(repo|wagon|proxy)/i.test(t)))) return 'that build option is not allowed for shell employees';
   if (cmd === 'npm' || cmd === 'npx') {
     const sub = cmd === 'npm' ? toks[1] : null;
     if (cmd === 'npm' && !/^(test|run|ci|install|i|add|exec|ls)$/.test(sub || '')) return 'npm subcommand not allowed';
     let after = false, i = 2; if (cmd === 'npx') i = 1;
     const isExec = cmd === 'npx' || sub === 'exec';
-    let name = null;
+    let name = null; const pre = [];
     for (; i < toks.length; i++) {
       const t = toks[i];
       if (t === '--') { after = true; continue; }
       if (after) break;
-      if (t.startsWith('-')) { if (!NPM_FLAG.test(t)) return 'that npm option is not allowed'; continue; }
+      if (t.startsWith('-')) { if (!NPM_FLAG.test(t)) return 'that npm option is not allowed'; pre.push(t); continue; }
       if (isExec && !name) { name = t; break; }
     }
     if (isExec) {
       if (!name) return 'npx needs a command';
       if (BAD.some((x) => word(name, x.trim()))) return 'npx may not launch that command';
-      if (!LOCAL_BINS.includes(name) && !/(^|\s)--(no-install|offline)(\s|$)/.test(seg)) return 'npx runs only well-known local tools or needs --no-install';
+      if (!LOCAL_BINS.includes(name) && !pre.some((t) => /^--(no-install|offline)$/.test(t))) return 'npx runs only well-known local tools or needs --no-install';
     }
-    if (/^(install|i|add|ci)$/.test(sub || '')) for (const t of toks.slice(2)) { if (t.startsWith('-')) continue; if (/\.(tgz|tar|zip|gz)$/i.test(t) || /^[\w.-]+\/[\w.-]+$/.test(t) || /(^|@)(file|link|git|github|http)/i.test(t)) return 'unsafe npm install'; }
+    if (/^(install|i|add|ci)$/.test(sub || '')) for (const t of toks.slice(2)) { if (t.startsWith('-')) continue; if (/\.(tgz|tar|zip|gz)$/i.test(t) || t.includes('#') || (t.includes('/') && !t.startsWith('@')) || /(^|@)(file|link|git|github|http)/i.test(t)) return 'unsafe npm install'; }
     return null;
   }
   if (/^(pip3?)$/.test(cmd)) { for (const t of toks.slice(2)) if (t.startsWith('-') && !PIP_FLAG.test(t)) return 'that pip option is not allowed'; }
