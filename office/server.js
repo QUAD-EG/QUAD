@@ -402,7 +402,7 @@ function childEnv() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_AGENT_SDK)/i.test(k) || /^ANTHROPIC_MODEL$/i.test(k)) delete env[k];
   const gb = gitshell.bashPath(); if (gb) env.CLAUDE_CODE_GIT_BASH_PATH = gb; // set after the CLAUDE_CODE_ strip above
-  return env;
+  return require('./shellrules.js').withNodeOnPath(env);
 }
 
 const remote = require('./remote')({ dataDir: DATA, port: 0, log: logClaude });
