@@ -81,6 +81,7 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [] }) {
       const auth = [401, 403, 404].includes(lastErr && lastErr.status);
       if (!buf) { st.running = false; st.last = { at: iso(), ok: false, needsLogin: auth, msg: auth ? NEEDS_LOGIN : 'التحديث فشل: ' + lastErr.message }; return st; }
       const entries = unzip(buf);
+      const sha = ((entries[0] && /^[^/]*-([0-9a-f]{7,40})\//i.exec(entries[0].name)) || [])[1] || null; // zipball folder = <owner>-<repo>-<sha>
       let changed = 0, removed = 0; const locked = [];
       for (const en of entries) {
         const rel = en.name.split('/').slice(1).join('/');
@@ -96,11 +97,25 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [] }) {
       }
       for (const r of REMOVED) { const d = path.resolve(root, r); if (fs.existsSync(d) && d.startsWith(root + path.sep)) { fs.rmSync(d, { recursive: true, force: true }); removed++; } }
       const note = locked.length ? ` (${locked.length} ملف مقفول اتخطّى: ${locked.slice(0, 3).join(', ')})` : '';
-      st.last = { at: iso(), ok: !locked.length, changed, removed, locked,
+      if (sha && !locked.length) { try { const vf = path.join(root, 'office', 'data', 'version.json'); fs.mkdirSync(path.dirname(vf), { recursive: true }); fs.writeFileSync(vf, JSON.stringify({ sha, at: iso() }) + '\n'); } catch { /* version is informational */ } }
+      st.last = { at: iso(), ok: !locked.length, changed, removed, locked, sha,
         msg: (changed || removed ? `اتحدّث ${changed} ملف${removed ? ' وإتشال ' + removed + ' قديم' : ''}. اقفل المكتب وافتحه من الأيقونة.` : locked.length ? '' : 'إنت على آخر نسخة.') + note };
     } catch (e) { st.last = { at: iso(), ok: false, msg: 'التحديث فشل: ' + e.message }; }
     st.running = false; return st;
   }
-  return { run, status: () => st };
+  // Which commit the running code is (saved by the last in-app update, else the git checkout) vs the newest main on GitHub.
+  function localSha() {
+    try { const j = JSON.parse(fs.readFileSync(path.join(root, 'office', 'data', 'version.json'), 'utf-8')); if (j && /^[0-9a-f]{7,40}$/i.test(j.sha)) return j.sha; } catch { /* none */ }
+    try { return require('child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
+  }
+  async function check() {
+    const local = localSha(); let remote = null, err = null;
+    for (const t of [''].concat(await tokens())) {
+      try { const j = JSON.parse((await getFn('api.github.com', `/repos/${REPO}/commits/main`, t)).toString('utf-8')); remote = String(j.sha || ''); break; } catch (e) { err = e; if (![401, 403, 404].includes(e.status)) break; }
+    }
+    const same = Boolean(local && remote && (remote.startsWith(local) || local.startsWith(remote)));
+    return { local: local ? local.slice(0, 7) : null, remote: remote ? remote.slice(0, 7) : null, upToDate: remote ? (local ? same : null) : null, error: remote ? null : (err ? err.message : 'unknown') };
+  }
+  return { run, check, localSha, status: () => st };
 }
 module.exports = { createUpdater, unzip };

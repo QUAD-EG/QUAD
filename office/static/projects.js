@@ -101,6 +101,33 @@
     }, function (e) { m.textContent = e.message; });
   }
   $('#pjUpdate').onclick = update;
+  /* ---------- self-test (real end-to-end smoke test on this computer, throwaway temp project) ---------- */
+  var STI = { pass: '✓', warn: '!', fail: '✗', skip: '–', running: '…' };
+  function renderSelfTest(t) {
+    var box = $('#stBox'), m = $('#pjSelfMsg'), b = $('#pjSelfTest');
+    if (!box || !t || !t.steps) return;
+    b.disabled = t.state === 'running';
+    m.textContent = t.state === 'running' ? 'الفحص شغّال (ممكن ياخد كام دقيقة)…' : (t.summary_ar || '');
+    box.textContent = '';
+    if (!t.steps.length) return;
+    t.steps.forEach(function (x) {
+      var card = el('article', { 'class': 'pj-card st-' + x.status, 'aria-label': x.title }, [
+        el('div', { 'class': 'row' }, [el('strong', { text: (STI[x.status] || '') + ' ' + x.title })]),
+        el('small', { text: x.detail || '' })]);
+      if (x.hint) card.appendChild(el('small', { text: 'الحل: ' + x.hint }));
+      box.appendChild(card);
+    });
+  }
+  function pollSelfTest() {
+    fetch('/api/selftest', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (t) {
+      renderSelfTest(t); if (t.state === 'running') setTimeout(pollSelfTest, 2500);
+    }).catch(function () {});
+  }
+  $('#pjSelfTest').onclick = function () {
+    $('#pjSelfMsg').textContent = 'بنبدأ…'; this.disabled = true;
+    post('/api/selftest').then(function (t) { renderSelfTest(t); setTimeout(pollSelfTest, 2500); }, function (e) { $('#pjSelfMsg').textContent = e.message; $('#pjSelfTest').disabled = false; });
+  };
+  pollSelfTest();
   $('#pjYes').onclick = send; $('#pjNo').onclick = cancel;
   $('#pjNewForm').onsubmit = function (e) {
     e.preventDefault(); var v = $('#pjReq').value.trim();
