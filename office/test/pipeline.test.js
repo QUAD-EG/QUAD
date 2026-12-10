@@ -262,3 +262,17 @@ test('qa that passes on the second round does not gate', async () => {
   assert.strictEqual(keys.filter((k) => k === 'qa').length, 2);
   assert.strictEqual(keys.filter((k) => k === 'backend').length, 2);
 });
+
+test('qa report with a FAIL case sends work back even when the agent forgot next_agent', async () => {
+  const t = setup({ qa: (n, cwd) => {
+    fs.mkdirSync(path.join(cwd, 'qa'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'qa', 'report.json'), JSON.stringify({ cases: [{ id: 'T1', verdict: n === 1 ? 'FAIL' : 'PASS', owner: 'frontend' }] }));
+    return { status: 'done' };
+  } });
+  t.pl.start('P-001'); await t.idle();
+  for (let k = 0; k < 8 && t.st().state === 'waiting_approval'; k++) { t.pl.approve('P-001', 'approve', '', 't'); await t.idle(); }
+  assert.strictEqual(t.st().state, 'done');
+  const keys = t.calls.map((c) => c.key);
+  assert.strictEqual(keys.filter((k) => k === 'qa').length, 2);
+  assert.strictEqual(keys.filter((k) => k === 'frontend').length, 2); // sent to the case owner
+});

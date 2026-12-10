@@ -230,6 +230,12 @@ function createPipeline(d) {
       const rep = rj(path.join(dir(id), 'review', 'report.json'));
       if (rep && rep.verdict === 'REQUEST_CHANGES') return 'backend';
     }
+    if (st.name === 'qa' && sj.status === 'done') {
+      // Safety net: a QA report with a FAIL case must not end the project as "done" just because the agent forgot next_agent.
+      const rep = rj(path.join(dir(id), 'qa', 'report.json'));
+      const bad = rep && Array.isArray(rep.cases) ? rep.cases.filter((c) => c && c.verdict === 'FAIL') : [];
+      if (bad.length) { const own = bad.map((c) => c.owner).find((o) => DEVS.includes(o)); return own || 'backend'; }
+    }
     return null;
   }
   const critical = (id) => {

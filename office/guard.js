@@ -35,7 +35,7 @@ function checkBash(cmd, env) {
   return null;
 }
 
-const NODE_FLAG = /^--(test[\w-]*(=\S*)?|no-warnings|trace-warnings|enable-source-maps|max-old-space-size=\d+|stack-trace-limit=\d+)$/;
+const NODE_FLAG = /^--(check|test[\w-]*(=\S*)?|no-warnings|trace-warnings|enable-source-maps|max-old-space-size=\d+|stack-trace-limit=\d+)$/;
 const PY_FLAG = /^-(u|B|W\S+|X\S+|\d(\.\d+)?)$/;
 const NPM_FLAG = /^(--save|--save-dev|--save-exact|--no-save|-D|-S|-E|--no-audit|--no-fund|--ignore-scripts|--silent|--if-present|--no-install|--offline|--prefer-offline|--legacy-peer-deps|--production|--package-lock-only|--omit=\w+|--include=\w+|--loglevel=\w+|--workspace=[\w./-]+|-w)$/;
 const PIP_FLAG = /^(--no-cache-dir|-q|--quiet|-U|--upgrade|--no-deps|-r|-e|--disable-pip-version-check)$/;
