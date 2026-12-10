@@ -30,6 +30,27 @@ function checkBash(cmd, env) {
   if (/(^|[\s;&|<>('"=:])\.\.([\\/\s;&|<>)'"]|$)/.test(cmd)) return 'shell commands must stay inside the project folder (no ..)';
   if (/(^|[\s;&|<>('"=])(\/|\\|~|[A-Za-z]:[\\/])/.test(cmd)) return 'shell commands must use relative paths inside the project folder';
   if (/[`$]/.test(cmd) || /%[A-Za-z_]+%/.test(cmd)) return 'variables and command substitution are not allowed in shell commands';
+  if (env.QUAD_GUARD_SHELL === '1') return checkShellAllowlist(cmd);
+  return null;
+}
+
+// Strict allowlist for shell employees (QUAD_GUARD_SHELL=1): every &&, ||, ;, | segment must start with a SAFE command
+// (office/shellrules.js) and none with a BAD one. No quotes, backslashes, globs, brackets, subshells or ".." anywhere, so
+// obfuscation (c""url, .[.], pric*) and escapes cannot reach a different command or path.
+function checkShellAllowlist(cmd) {
+  const { SAFE, BAD } = require('./shellrules.js');
+  const c = cmd.replace(/\/dev\/null/g, 'NUL_');
+  if (/['"\\*?\[\]()<>{}:\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
+  if (/\.\./.test(c)) return 'shell commands must stay inside the project folder (no ..)';
+  if (/:\/\/|git\+|(^|[\s/])company([\s/;&|]|$)/i.test(c)) return 'urls and the company folder are off limits in shell commands';
+  const word = (seg, x) => seg === x || seg.startsWith(x + ' ');
+  for (let seg of c.split(/&&|\|\||[;|]/)) {
+    seg = seg.replace(/2>&1/g, '').replace(/\s+/g, ' ').trim();
+    if (!seg) return 'empty command segment';
+    if (BAD.some((x) => word(seg, x.trim())) || !SAFE.some((x) => word(seg, x))) return 'command not allowed for this employee: ' + seg.split(' ')[0];
+    if (/^(node|npx|npm exec|python3?|py)\b/.test(seg) && /(^|\s)(-e|-p|-c|--eval|--print|--call|--package)(\s|=|$)/.test(seg)) return 'inline code execution is not allowed';
+    if (/^npm (install|ci)\b/.test(seg) && /(^|\s)(-g|--global|--prefix|--registry)\b|@[\w-]+\/[^\s]*:|(^|\s)(file|link):/.test(seg)) return 'unsafe npm install';
+  }
   return null;
 }
 
@@ -57,6 +78,8 @@ function check(call, env = process.env) {
   return null;
 }
 
+const shellAllow = () => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'company guard: command stays inside the project folder' } });
+
 if (require.main === module) {
   let raw = '';
   process.stdin.setEncoding('utf8');
@@ -65,7 +88,11 @@ if (require.main === module) {
     let why;
     try { why = check(JSON.parse(raw)); } catch { why = 'guard could not read the tool call'; }
     if (why) { process.stderr.write('BLOCKED by company guard: ' + why + '\n'); process.exit(2); }
+    // Authorised shell employees (QUAD_GUARD_SHELL=1): an explicit allow, so --permission-mode dontAsk accepts compound
+    // commands (cd x && npm ...). Deny rules (--disallowedTools) still win over this decision.
+    let tool = ''; try { tool = JSON.parse(raw).tool_name; } catch { /* checked above */ }
+    if (tool === 'Bash' && process.env.QUAD_GUARD_SHELL === '1') process.stdout.write(JSON.stringify(shellAllow()) + '\n');
     process.exit(0);
   });
 }
-module.exports = { check, real, inside };
+module.exports = { shellAllow, check, real, inside };
