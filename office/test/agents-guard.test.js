@@ -172,3 +172,11 @@ test('shell allowlist: project virtualenv binaries follow the same rules as plai
   for (const c of ['cd workspace && .venv/bin/pip install -r requirements.txt', 'cd workspace && .venv/bin/python -m pytest -q', 'cd workspace && venv/Scripts/python.exe -m pytest', 'cd workspace && .venv/bin/pytest -q']) assert.strictEqual(ok(c), null, c);
   for (const c of ['cd workspace && .venv/bin/python -m http.server', 'cd workspace && .venv/bin/pip install --user x', 'cd workspace && .venv/bin/pip download x', 'cd workspace && .venv/bin/uvicorn main:app', 'cd workspace && .venv/bin/python -c x']) assert.ok(ok(c), c);
 });
+
+test('shell allowlist: drive letters glued to short flags and colon-alias npm installs stay denied', () => {
+  const { check } = require('../guard.js');
+  const env = { QUAD_GUARD_SHELL: '1', QUAD_GUARD_READ: '/tmp/p', QUAD_GUARD_WRITE: '/tmp/p' };
+  const ok = (c) => check({ tool_name: 'Bash', cwd: '/tmp/p', tool_input: { command: c } }, env);
+  for (const c of ['cp -tC:/x a', 'mvn -fC:/x/pom.xml test', 'gradle -pC:/x', 'npx tsc -pC:/x', 'mkdir -mC:/x', 'npm i gist:abc', 'npm i foo@npm:bar']) assert.ok(ok(c.startsWith('npm') ? 'cd w && ' + c : c), c);
+  for (const c of ['cd w && npm run test:unit', 'cd w && npm i -D @types/node']) assert.strictEqual(ok(c), null, c);
+});

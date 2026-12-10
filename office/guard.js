@@ -47,6 +47,7 @@ function checkSegmentArgs(seg, word, BAD) {
   for (let i = 1; i < toks.length; i++) {
     const t = toks[i], r = t.replace(/^-{1,2}[\w-]*=?/, '').replace(/^@/, '');
     if (/^([\\/~]|[A-Za-z]:)/.test(r) || /@[\\/~]/.test(t)) return 'shell commands must use relative paths inside the project folder';
+    if (/[A-Za-z]:([\\/]|$)/.test(t)) return 'shell commands must use relative paths inside the project folder'; // drive letter glued to a short flag (-tC:/x)
     if (/NUL_/.test(t) && !(/^[0-9]?>>?NUL_$/.test(t) || (t === 'NUL_' && /^[0-9]?>>?$/.test(toks[i - 1] || '')))) return 'only redirecting to /dev/null is allowed';
   }
   if (/(^|\s)(deploy|publish\w*|release|--user|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|--global-settings|--script-shell|http\.server|smtplib)(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
@@ -83,7 +84,7 @@ function checkSegmentArgs(seg, word, BAD) {
       if (BAD.some((x) => word(name, x.trim()))) return 'npx may not launch that command';
       if (!LOCAL_BINS.includes(name) && !pre.some((t) => /^--(no-install|offline)$/.test(t))) return 'npx runs only well-known local tools or needs --no-install';
     }
-    if (/^(install|i|add|ci)$/.test(sub || '')) for (const t of toks.slice(2)) { if (t.startsWith('-')) continue; if (/\.(tgz|tar|zip|gz)$/i.test(t) || t.includes('#') || (t.includes('/') && !t.startsWith('@')) || /(^|@)(file|link|git|github|http)/i.test(t)) return 'unsafe npm install'; }
+    if (/^(install|i|add|ci)$/.test(sub || '')) for (const t of toks.slice(2)) { if (t.startsWith('-')) continue; if (/^[\w.-]+:/.test(t) || /@[\w.-]+:/.test(t) || /\.(tgz|tar|zip|gz)$/i.test(t) || t.includes('#') || (t.includes('/') && !t.startsWith('@')) || /(^|@)(file|link|git|github|http)/i.test(t)) return 'unsafe npm install'; }
     return null;
   }
   if (/^(pip3?)$/.test(cmd)) { for (const t of toks.slice(2)) if (t.startsWith('-') && !PIP_FLAG.test(t)) return 'that pip option is not allowed'; }
