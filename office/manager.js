@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const WEB_TOOLS = 'Read,Glob,Grep,WebSearch,WebFetch';
-const ACTION_TYPES = ['create_project', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'remove_skill'];
+const ACTION_TYPES = ['create_project', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'remove_skill', 'self_improve'];
 const TASK_STATUS = ['open', 'doing', 'done'];
 // Same screening as the pipeline: forbidden work is refused before any project folder is created.
 const FORBIDDEN_RE = /forex|فوركس|trading|تداول|\bcfd\b|crypto|كريبتو|casino|كازينو|قمار|مراهن|betting|lottery|يانصيب|\briba\b|ربا|خمر|alcohol|pork|لحم خنزير|adult|إباحي/i;
@@ -58,7 +58,7 @@ function splitActions(raw) {
   } catch { return { body, actions: [], bad: true }; }
 }
 
-const ACTIONS_HELP = 'End with ONE block: ```actions [{"type":"create_project","title":"..","request":"full brief","meeting":"<closed meeting id, optional: its minutes become binding constraints>"},{"type":"add_constraints","project":"P-001","meeting":"<meeting id>"},{"type":"start_project","id":"P-001"},{"type":"create_meeting","title":"..","attendees":["backend"]},{"type":"assign_task","owner":"backend","task":"..","project":"P-001","due":"2026-12-12"},{"type":"set_task_status","id":"..","status":"done"},{"type":"post_team","text":".."},{"type":"end_meeting","id":".."}] ``` Only whitelisted types, only listed ids, nothing forbidden (trading/forex, gambling, riba, alcohol, pork, adult). Never send/publish/spend/create accounts.';
+const ACTIONS_HELP = 'End with ONE block: ```actions [{"type":"create_project","title":"..","request":"full brief","meeting":"<closed meeting id, optional: its minutes become binding constraints>"},{"type":"add_constraints","project":"P-001","meeting":"<meeting id>"},{"type":"start_project","id":"P-001"},{"type":"create_meeting","title":"..","attendees":["backend"]},{"type":"assign_task","owner":"backend","task":"..","project":"P-001","due":"2026-12-12"},{"type":"set_task_status","id":"..","status":"done"},{"type":"post_team","text":".."},{"type":"end_meeting","id":".."},{"type":"self_improve","project":"P-001","stage":"backend","note":"what keeps failing"}] ``` Only whitelisted types, only listed ids, nothing forbidden (trading/forex, gambling, riba, alcohol, pork, adult). Never send/publish/spend/create accounts.';
 
 function createManager(deps) {
   const { DATA, PROJECTS, iso, runOnce, agentIds, agentInfo, chatRead, chatAppend, say, projectList } = deps;
@@ -298,6 +298,7 @@ function createManager(deps) {
       ' {"type":"add_constraints","project":"P-001","meeting":"<closed meeting id>"}]',
       'When Amr asks to merge a meeting\'s minutes into a project: use add_constraints for an existing project, or create_project with "meeting" set so the minutes travel with the new project as binding constraints.',
       '```',
+      'When a stage keeps failing (e.g. backend), use {"type":"self_improve","project":"P-001","stage":"backend","note":"..."} to ask the monitoring officer to fix the agents/skills/office code (in a safe copy; server/guard changes need Amr\'s approval).',
       'Allowed employee ids: ' + ids.join(', ') + '. Use only ids and projects listed below; do not invent ids.', '',
       ctx, '', 'Chat so far:', logLines(ch), '', 'Manager reply:',
     ].filter((l) => l !== '').join('\n');
@@ -338,6 +339,14 @@ function createManager(deps) {
         const r = k.remove(a.name);
         if (r.ok) say(`اتشال skill "${r.name}"`);
         return r.ok ? `✔ اتشال skill "${r.name}"` : '✖ ' + r.err;
+      }
+      if (a.type === 'self_improve') {
+        if (ch && ch !== 'manager') return '✖ الإصلاح الذاتي بيتطلب من شات المدير بس';
+        const fn = deps.selfImprove;
+        if (!fn) return '✖ الإصلاح الذاتي مش متاح';
+        if (a.project !== undefined && !/^P-\d+$/.test(a.project || '')) return '✖ رقم المشروع غلط';
+        const r = await fn(a.project || '', txt(a.stage, 40), txt(a.note, 1500));
+        return r.ok ? `✔ مسؤول التحسين بدأ يشخّص ويصلّح (${r.id}). النتيجة في شات الفريق، وأي تعديل على السيرفر أو الـ guard مستني موافقتك في صفحة المشاريع` : '✖ ' + r.err;
       }
       if (a.type === 'create_meeting') {
         const r = createMeeting(a.title, a.attendees);

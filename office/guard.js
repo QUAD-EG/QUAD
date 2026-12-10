@@ -24,6 +24,7 @@ const SECRET_NAME = /pricing[-_. ]?internal|owner[-_. ]?margin/i;
 // mention of a secret file is refused. Read/Grep/Glob tools do the inspection (they pass through the checks below).
 function checkBash(cmd, env) {
   if (typeof cmd !== 'string' || !cmd || cmd.includes('\0')) return 'bad command';
+  if (env.QUAD_GUARD_SELF_IMPROVE === '1') return checkSelfImproveBash(cmd); // wins over every other flag, secret access included
   if (env.QUAD_GUARD_ALLOW_SECRET === '1') return null;
   cmd = cmd.replace(/\/dev\/null/g, 'NUL_');
   if (SECRET_NAME.test(cmd) || /(^|[\s/\\'"=])company[\\/]/i.test(cmd)) return 'secret price files are off limits for this employee';
@@ -54,6 +55,26 @@ function checkShellAllowlist(cmd) {
   return null;
 }
 
+// SELF_IMPROVE_MODE (monitoring only, run inside a scratch copy of the repo): exactly three safe command shapes, nothing
+// else. One command per call: no chaining, quotes, globs (except the literal office/test/*.test.js), variables or redirects.
+const SI_CMDS = [
+  /^node --test( office\/test\/[\w-]+\.test\.js)*$/,
+  /^node --test office\/test\/\*\.test\.js$/,
+  /^node office\/check-syntax\.js$/,
+  /^git status( --short| -s| --porcelain)?$/,
+  /^git diff( --stat| --name-only| --name-status| --cached)*( -- [\w.][\w./-]*( [\w.][\w./-]*)*)?$/,
+];
+function checkSelfImproveBash(cmd) {
+  const c = cmd.trim();
+  if (SECRET_NAME.test(c) || /(^|[\s/\\])company([\s/\\]|$)/i.test(c)) return 'secret price files are off limits for this employee';
+  if (/(^|[\s/\\])\.git([\s/\\]|$)/.test(c) || /office[\/\\]data/i.test(c)) return 'the .git and office/data folders are off limits';
+  if (/\.\./.test(c) || /:\/\//.test(c)) return 'shell commands must stay inside the working folder (no .. or urls)';
+  if (!SI_CMDS.some((re) => re.test(c))) return 'self-improve mode allows only: node --test office/test/<file>.test.js, node office/check-syntax.js, git status, git diff';
+  return null;
+}
+// Paths that stay closed in self-improve mode even inside the allowed folders.
+const SI_HARD = (full) => /(^|[\\/])\.git([\\/]|$)/.test(full) || /[\\/]office[\\/]data([\\/]|$)/.test(full) || /[\\/]company([\\/]|$)/.test(full) && SECRET_NAME.test(full);
+
 // returns null when allowed, else a reason string
 function check(call, env = process.env) {
   const tool = call && call.tool_name; const inp = (call && call.tool_input) || {};
@@ -69,7 +90,9 @@ function check(call, env = process.env) {
   if (typeof target !== 'string' || !target || target.includes('\0')) return 'bad path';
   if (tool === 'Glob' && typeof inp.pattern === 'string' && (/(^|[\\/])\.\.([\\/]|$)/.test(inp.pattern) || /^([\\/~]|[A-Za-z]:)/.test(inp.pattern))) return 'glob pattern must be relative and stay inside the folder';
   const full = real(path.isAbsolute(target) ? target : path.resolve(cwd, target));
-  if (env.QUAD_GUARD_ALLOW_SECRET !== '1' && SECRET_NAME.test(full)) return `${path.basename(full)} is off limits for this employee`;
+  const selfImprove = env.QUAD_GUARD_SELF_IMPROVE === '1';
+  if (selfImprove && SI_HARD(full)) return `${path.basename(full)} is off limits in self-improve mode`;
+  if ((env.QUAD_GUARD_ALLOW_SECRET !== '1' || selfImprove) && SECRET_NAME.test(full)) return `${path.basename(full)} is off limits for this employee`;
   if (deny.some((d) => inside(full, d))) return `${path.basename(full)} is off limits for this employee`;
   // a search over a folder that contains a denied file would print its contents (Grep/Glob with any pattern)
   if (tool === 'Glob' || tool === 'Grep') if (deny.some((d) => inside(d, full) && /pricing-internal|owner-margin/i.test(path.basename(d)))) return `${path.basename(full)} contains files that are off limits; search a narrower folder`;
@@ -91,8 +114,8 @@ if (require.main === module) {
     // Authorised shell employees (QUAD_GUARD_SHELL=1): an explicit allow, so --permission-mode dontAsk accepts compound
     // commands (cd x && npm ...). Deny rules (--disallowedTools) still win over this decision.
     let tool = ''; try { tool = JSON.parse(raw).tool_name; } catch { /* checked above */ }
-    if (tool === 'Bash' && process.env.QUAD_GUARD_SHELL === '1') process.stdout.write(JSON.stringify(shellAllow()) + '\n');
+    if (tool === 'Bash' && (process.env.QUAD_GUARD_SHELL === '1' || process.env.QUAD_GUARD_SELF_IMPROVE === '1')) process.stdout.write(JSON.stringify(shellAllow()) + '\n');
     process.exit(0);
   });
 }
-module.exports = { shellAllow, check, real, inside };
+module.exports = { shellAllow, check, real, inside, checkSelfImproveBash };

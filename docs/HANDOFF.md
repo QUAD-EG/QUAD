@@ -114,3 +114,7 @@ Automated checks that must be green first: `node office/check-syntax.js` and `no
 Only finance and the manager chat (`secret: true` in `runOnce`) may read `company/pricing-internal.json` / `owner-margin.json`.
 Every other run gets the `guard.js` hook (now also on Bash: no `..`, absolute paths, `~`, `$`, backticks, no secret names), a Read/Edit/Write deny rule,
 and no `cat/type/head/tail/grep/git log/git diff`. Known limit: a node/python script written by an employee could build the path itself; the repo file holds placeholder numbers only, real ones stay on the owner's machine.
+
+## Self-improve mode (monitoring officer)
+- `office/selfimprove.js`: monitoring fixes agents/skills/office code inside a scratch copy (no `office/data`, no `pricing-internal.json`, own throwaway git). Shell = guard allowlist `QUAD_GUARD_SELF_IMPROVE=1` (node --test, check-syntax, git status/diff). The SERVER runs the full tests in the copy and diffs it: red = nothing applied; server/guard/shellrules/pipeline/manager, security tests, agent frontmatter (permissions), pricing, deletions or risky added code (child_process, net, fetch, process.env, secret file) = `needs_approval` (owner buttons in Projects page, `/api/self-improve/<id>/decision`); everything else is applied.
+- Triggers: manager action `self_improve`, button on failed projects, `POST /api/self-improve`. `pricing.test.js` is skipped in the copy (needs the secret file).

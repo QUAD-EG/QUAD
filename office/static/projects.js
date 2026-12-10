@@ -167,6 +167,11 @@
           go.onclick = function () { if (go.disabled) return; go.disabled = true; post('/api/projects/' + encodeURIComponent(p.id) + '/start').then(loadProjects, function (e) { go.textContent = e.message; go.disabled = false; }); };
           card.appendChild(go);
         }
+        if (sk === 'failed' || sk === 'stopped') {
+          var si = el('button', { type: 'button', text: 'اطلب إصلاح من مسؤول التحسين' });
+          si.onclick = function () { if (si.disabled) return; si.disabled = true; post('/api/self-improve', { project: p.id, stage: (p.status && p.status.stage) || p.current_stage || '' }).then(function () { si.textContent = 'مسؤول التحسين بدأ (النتيجة تحت)'; loadSelfImprove(); }, function (e) { si.textContent = e.message; si.disabled = false; }); };
+          card.appendChild(si);
+        }
         box.appendChild(card);
       });
     }).catch(function () {
@@ -190,6 +195,34 @@
     }).catch(function () {}).then(function () { loadingGates = false; });
   }
   setInterval(loadGates, 5000);
+
+  /* ---------- self-improve (monitoring officer fixes the company's own code; server/guard changes wait here) ---------- */
+  var SI = { running: 'شغّال', needs_approval: 'مستني موافقتك', applied: 'اتطبّق', failed: 'فشل', no_changes: 'مفيش تعديل', rejected: 'اترفض' };
+  function loadSelfImprove() {
+    var box = $('#siBox'); if (!box || $('#tab-projects').hidden || document.hidden) return;
+    fetch('/api/self-improve', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (l) {
+      if (window.officeTyping(box)) return;
+      box.textContent = '';
+      l = (l || []).filter(function (x) { return x.state === 'running' || x.state === 'needs_approval' || x.state === 'failed' || x.state === 'applied'; }).slice(0, 4);
+      if (!l.length) return;
+      box.appendChild(el('strong', { text: 'تحسين النظام (مسؤول التحسين)' }));
+      l.forEach(function (x) {
+        var card = el('article', { 'class': 'pj-card', 'aria-label': 'إصلاح ' + x.id }, [
+          el('div', { 'class': 'row' }, [el('strong', { text: x.id + (x.project ? ' - ' + x.project : '') }), el('span', { 'class': 'pj-state' + (x.state === 'needs_approval' ? ' st-wait' : ''), text: SI[x.state] || x.state })]),
+          el('small', { text: (x.approval_reason || x.summary || x.reason || '') })]);
+        if (x.files && x.files.length) card.appendChild(el('small', { text: 'ملفات: ' + x.files.map(function (f) { return f.path; }).join('، ') }));
+        if (x.state === 'needs_approval') {
+          var out = el('small', { role: 'status' });
+          var go = function (a) { out.textContent = '…'; post('/api/self-improve/' + encodeURIComponent(x.id) + '/decision', { action: a }).then(function () { out.textContent = 'تمام'; loadSelfImprove(); }, function (e) { out.textContent = e.message; }); };
+          var y = el('button', { type: 'button', text: 'موافق وطبّق' }), n = el('button', { type: 'button', text: 'ارفض' });
+          y.onclick = function () { go('approve'); }; n.onclick = function () { go('reject'); };
+          card.appendChild(el('div', { 'class': 'pj-cmd' }, [y, n, out]));
+        }
+        box.appendChild(card);
+      });
+    }).catch(function () {});
+  }
+  setInterval(loadSelfImprove, 4000);
 
   /* ---------- polling ---------- */
   function visible() { return !$('#tab-projects').hidden && !document.hidden; }

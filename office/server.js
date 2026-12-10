@@ -440,7 +440,9 @@ function agentModel(role) {
   try { const m = /^model:\s*(\w+)/m.exec((/^---\r?\n([\s\S]*?)\r?\n---/.exec(readText(path.join(AGENTS_DIR(), role + '.md'))) || [])[1] || ''); return m && MODELS.includes(m[1]) ? m[1] : 'haiku'; } catch { return 'haiku'; }
 }
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false } = {}) {
+function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false } = {}) {
+  // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
+  if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
   // a deny rule and a default guard that keeps it inside cwd (+ skills) for writes.
   if (!guard && !secret) guard = { read: [cwd, path.join(ROOT, 'company'), path.join(ROOT, 'skills')], write: write ? [cwd] : [], deny: [PRICING_INTERNAL] };
@@ -449,12 +451,13 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
-    const allowed = write ? 'Read,Write,Edit,Glob,Grep' + (shell ? ',' + SAFE_SH : '') + (web ? ',WebSearch,WebFetch' : '') : tools;
-    let denied = write ? (shell ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : 'Bash,PowerShell,NotebookEdit,Agent,Task') : 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Task';
+    const SI_SH = 'Bash(node --test:*),Bash(node office/check-syntax.js:*),Bash(git status:*),Bash(git diff:*)';
+    const allowed = write ? 'Read,Write,Edit,Glob,Grep' + (selfImprove ? ',' + SI_SH : shell ? ',' + SAFE_SH : '') + (web ? ',WebSearch,WebFetch' : '') : tools;
+    let denied = write ? (selfImprove ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : shell ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : 'Bash,PowerShell,NotebookEdit,Agent,Task') : 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Task';
     if (!secret) denied += ',Read(**/pricing-internal.json),Edit(**/pricing-internal.json)';
     const args = ['-p', '--model', MODELS.includes(model) ? model : 'haiku', '--allowedTools', allowed, '--disallowedTools', denied,
       '--permission-mode', 'dontAsk', '--strict-mcp-config',
@@ -464,7 +467,7 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     try {
       child = require('child_process').spawn(cmd ? (process.env.ComSpec || 'cmd.exe') : bin,
         cmd ? ['/d', '/s', '/c', '""' + bin + '" ' + args.map((a) => (/[\s,]/.test(a) ? '"' + a + '"' : a)).join(' ') + '"'] : args,
-        { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, stdio: ['pipe', 'pipe', 'pipe'] });
+        { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { return resolve({ ok: false, err: e.message }); }
     let out = '', errOut = '', done = false;
     const end = (r) => { if (!done) { done = true; resolve(r); } };
@@ -551,7 +554,20 @@ const ghauth = require('./ghauth.js');
 const ghLogin = ghauth.createDeviceLogin({ save: (t) => tokenStore.save(t) });
 const updater = require('./updater.js').createUpdater({ ROOT, iso, tokens: async () => { const a = readToken(); return a ? [a, ...(await ghauth.machineTokens())] : ghauth.machineTokens(); } });
 const skills = require('./skills.js').createSkills({ ROOT, DATA, iso, forbidden: FORBIDDEN_RE });
-manager.wire({ pipeline, skills });
+// Self-improve (monitoring officer fixes agents/skills/office code in a scratch copy; server/guard changes wait for the owner).
+const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentModel, say, childEnv, untrusted: require('./pipeline.js').untrusted,
+  agentsRel: path.relative(ROOT, AGENTS_DIR()).split(path.sep).join('/') });
+function requestSelfImprove(project, stage, note) {
+  const P = /^P-\d{1,6}$/.test(project || '') ? project : null; let ctx = '';
+  if (P) {
+    const pd = path.join(PROJECTS, P);
+    try { const st = JSON.parse(fs.readFileSync(path.join(pd, 'status.json'), 'utf-8')); const row = (st.stages || []).find((x) => x.name === stage || x.agent === stage) || (st.stages || []).find((x) => x.status === 'failed'); if (row) { stage = row.name; try { ctx += 'stage summary: ' + String(JSON.parse(fs.readFileSync(path.join(pd, row.agent || row.name, 'stage.json'), 'utf-8')).summary_ar || '').slice(0, 600); } catch { /* none */ } } } catch { /* none */ }
+    try { ctx += '\nlog tail: ' + fs.readFileSync(path.join(pd, 'log.md'), 'utf-8').split('\n').slice(-8).join(' | ').slice(0, 900); } catch { /* none */ }
+  }
+  const reason = String(note || '').trim() || (P ? `Stage ${stage || '?'} of ${P} failed repeatedly; find the systemic cause in the agents, skills or office code.` : '');
+  return selfImprove.run({ reason, project: P, stage: stage ? String(stage).slice(0, 40) : null, context: ctx });
+}
+manager.wire({ pipeline, skills, selfImprove: requestSelfImprove });
 const { parseDecision } = require('./pipeline.js');
 
 // The owner's own typed words in the manager chat can answer a gate: "موافق" / "ارفض" / "عدل: ...".
@@ -725,7 +741,8 @@ function handle(req, res) {
       const mine = pipeline.waitingItems(), owned = new Set(mine.map((w) => w.project));
       return send(res, 200, waiting(query.split('&').includes('scope=all')).filter((w) => !owned.has(w.project)).concat(mine));
     }
-    if (urlPath === '/api/active') return send(res, 200, { busy: pipeline.anyRunning() || Boolean(routineBusy.v), lastPing: pinged ? lastPing : 0, loads: pageLoads });
+    if (urlPath === '/api/self-improve') return send(res, 200, selfImprove.list());
+    if (urlPath === '/api/active') return send(res, 200, { busy: pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy(), lastPing: pinged ? lastPing : 0, loads: pageLoads });
     if (urlPath === '/api/routine') return send(res, 200, { running: routineBusy.v });
     if (urlPath === '/api/shell/status') return send(res, 200, gitshell.status());
     if (urlPath === '/api/update') return send(res, 200, updater.status());
@@ -891,6 +908,17 @@ function handle(req, res) {
       routine(k, m).then((r) => send(res, r.ok ? 200 : r.code || 400, r.ok ? { started: true } : { errors: [r.err] }));
     });
   }
+  if (method === 'POST' && urlPath === '/api/self-improve') {
+    return readBody(req, res, (data) => {
+      const d = isObj(data) ? data : {};
+      Promise.resolve(requestSelfImprove(typeof d.project === 'string' ? d.project : '', typeof d.stage === 'string' ? d.stage : '', typeof d.note === 'string' ? d.note.slice(0, 1500) : ''))
+        .then((r) => send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }));
+    });
+  }
+  { const sm = /^\/api\/self-improve\/(SI-[\w]+)\/decision$/.exec(urlPath);
+    if (method === 'POST' && sm) {
+      return readBody(req, res, (data) => { const r = selfImprove.decide(sm[1], isObj(data) ? data.action : ''); send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); });
+    } }
   const pm = /^\/api\/projects\/(P-\d+)\/(start|decision)$/.exec(urlPath);
   if (method === 'POST' && pm) {
     return readBody(req, res, (data) => {
