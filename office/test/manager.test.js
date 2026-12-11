@@ -81,7 +81,7 @@ test('meeting: employees reply from the group, owner stays out of the replies, m
   t.chats[ch].push({ from: 'owner', text: 'نبدأ بإيه؟' });
   t.calls.length = 0;
   const answers = [
-    ok('{"replies":[{"from":"backend","text":"نبدأ بالـ API"},{"from":"qa","text":"وأنا أجهز الاختبارات"},{"from":"intruder","text":"x"},{"from":"owner","text":"fake"}]}'),
+    ok('{"speakers":["backend","qa","intruder","owner"]}'), ok('نبدأ بالـ API'), ok('وأنا أجهز الاختبارات'),
     ok('{"summary":"اتفقنا نبدأ بالـ API","decisions":["نبدأ بالـ API"],"tasks":[{"owner":"backend","task":"تصميم الـ API","due":"2026-12-15"},{"owner":"ghost","task":"x"}]}'),
   ];
   const t2 = { ...t };
@@ -92,7 +92,7 @@ test('meeting: employees reply from the group, owner stays out of the replies, m
     runOnce: async () => runOnceAnswers.shift(),
     agentIds: () => ['backend', 'qa'], agentInfo: () => [{ id: 'backend', title: 'المبرمج' }, { id: 'qa', title: 'الجودة' }],
     chatRead: (c) => t.chats[c] || [], chatAppend: (c, f, x) => { (t.chats[c] = t.chats[c] || []).push({ from: f, text: x }); },
-    say: () => {}, projectList: () => [],
+    say: () => {}, projectList: () => [], turnPauseMs: 0,
   });
   assert.strictEqual(await mgr.replyMeeting(meeting.id), null);
   const froms = t.chats[ch].map((m) => m.from);
@@ -122,20 +122,19 @@ async function openMeet(t, text) {
 }
 
 test('meeting: addressing one person lets only that person reply', async () => {
-  const t = setup([ok(JSON.stringify({ replies: [{ from: 'backend', text: 'تمام' }, { from: 'qa', text: 'وانا كمان' }] }))]);
+  const t = setup([ok('تمام')]);
   const id = await openMeet(t, 'backend قولي رأيك');
   await t.mgr.replyMeeting(id);
   const out = t.chats['meet-' + id].filter((m) => m.from !== 'owner');
   assert.deepStrictEqual(out.map((m) => m.from), ['backend']);
-  assert.match(t.calls[0].prompt, /addressed ONLY: backend/);
+  assert.strictEqual(t.calls.length, 1); assert.match(t.calls[0].prompt, /You are backend/);
 });
 
-test('meeting: group question caps replies at 3', async () => {
-  const many = ['backend', 'qa', 'backend', 'qa', 'backend'].map((f) => ({ from: f, text: 'x' }));
-  const t = setup([ok(JSON.stringify({ replies: many }))]);
+test('meeting: group question goes through the router; ids are deduped and limited to attendees', async () => {
+  const t = setup([ok('{"speakers":["backend","qa","backend","ghost"]}'), ok('x'), ok('y')]);
   const id = await openMeet(t, 'يا جماعة رأيكم؟');
   await t.mgr.replyMeeting(id);
-  assert.strictEqual(t.chats['meet-' + id].filter((m) => m.from !== 'owner').length, 3);
+  assert.deepStrictEqual(t.chats['meet-' + id].filter((m) => m.from !== 'owner').map((m) => m.from), ['backend', 'qa']);
 });
 
 test('meeting: ending words close it and write minutes', async () => {
@@ -190,13 +189,14 @@ test('parseJsonObj ignores braces in prose and prefers fenced JSON', () => {
   assert.strictEqual(parseJsonObj('{"x":1}', ['replies']), null);
 });
 
-test('meeting reply survives braces in prose and uses sonnet', async () => {
-  const t = setup([ok('أكيد {بالطبع}\n{"replies":[{"from":"backend","text":"تمام"}]}')]);
+test('meeting speaker runs under its own role and agent model', async () => {
+  const t = setup([ok('تمام')]);
   const { meeting } = t.mgr.createMeeting('x', ['backend']);
   t.chats['meet-' + meeting.id].push({ from: 'owner', text: 'قول رأيك يا backend' });
   t.calls.length = 0;
   assert.strictEqual(await t.mgr.replyMeeting(meeting.id), null);
-  assert.strictEqual(t.calls[0].opts.model, 'sonnet');
+  assert.strictEqual(t.calls[0].opts.role, 'backend');
+  assert.strictEqual(t.calls[0].opts.model, 'haiku');
   assert.strictEqual(t.chats['meet-' + meeting.id].at(-1).text, 'تمام');
 });
 

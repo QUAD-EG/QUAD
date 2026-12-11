@@ -500,7 +500,7 @@ const remote = require('./remote')({ dataDir: DATA, port: 0, log: logClaude });
 const auth = require('./auth')({ findClaude, childEnv, dataDir: DATA, log: logClaude });
 
 async function replyFor(ch) {
-  if (ch.startsWith('meet-')) return manager.replyMeeting(ch.slice(5)); // meetings answer as one JSON block: no token stream
+  if (ch === 'team' || ch.startsWith('meet-')) return replyGroupTurns(ch); // group chats: one speaker at a time, each streamed live
   // Live reply: tokens go to the open chat streams (SSE delta/tool events); the finished message is persisted by the manager as before.
   const ctrl = new AbortController();
   const id = require('crypto').randomBytes(6).toString('hex');
@@ -525,6 +525,21 @@ async function replyFor(ch) {
     const last = chatRead(ch).reverse().find((m) => m.from !== 'owner' && m.from !== 'system' && m.at >= started);
     ssePush(ch, 'done', { id, msg: last || null, stopped: ctrl.signal.aborted });
   }
+  return ctrl.signal.aborted ? null : err;
+}
+
+// Group round (team chat, meetings): ONE stream handle covers the whole speaker sequence, so /stop aborts the live speaker and drops the rest.
+async function replyGroupTurns(ch) {
+  const ctrl = new AbortController();
+  const id = require('crypto').randomBytes(6).toString('hex');
+  const started = iso();
+  activeStreams.set(ch, { id, abort: () => ctrl.abort() });
+  const io = { signal: ctrl.signal, push: (ev, d) => ssePush(ch, ev, d), filter: (cb) => require('./streamparse.js').createActionsFilter(cb) };
+  let err = null;
+  try { err = await manager.replyGroup(ch, io); } catch (e) { err = `reply failed: ${e && e.message}`; }
+  finally { activeStreams.delete(ch); }
+  if (err && !ctrl.signal.aborted) ssePush(ch, 'error', { id, error: String(err).slice(0, 300) });
+  else ssePush(ch, 'done', { id, msg: null, round: true, stopped: ctrl.signal.aborted, since: started });
   return ctrl.signal.aborted ? null : err;
 }
 
@@ -555,7 +570,7 @@ const providers = require('./providers.js').createProviders({ dataDir: DATA });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
-  if (SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter' };
+  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter' };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
   const system = 'You are a QUAD company employee. You have no tools and cannot read files; everything you need is in the message.'
     + (write ? ' To create or change files, end your answer with ONE fenced block ```quad-files containing JSON {"files":[{"path":"relative/path","content":"..."}]}; paths are relative to the working folder and only your own folders are accepted.' : '')
@@ -663,7 +678,7 @@ const { FORBIDDEN_RE } = require('./manager.js');
 const manager = require('./manager.js').createManager({
   DATA, PROJECTS, iso, runOnce, agentIds: () => agentIds(),
   agentInfo: () => agents().map((a) => ({ id: a.id, title: a.title_ar || a.id })),
-  chatRead, chatAppend, say, projectList: () => projects(), attachText,
+  chatRead, chatAppend, say, projectList: () => projects(), attachText, agentBody, agentModel: (r) => agentModel(r),
 });
 
 // Paperclip bridge (read-only status endpoint; the pipeline only uses it when QUAD_ENGINE=paperclip).

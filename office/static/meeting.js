@@ -64,8 +64,8 @@
         if (switched || !chat) {
           if (chat) chat.stop();
           if (synth) synth.cancel();
-          seen = -1;
-          chat = C.mount($('mtChat'), 'meet-' + m.id, { typingName: 'الفريق', readOnly: !open, onMessages: speakNew });
+          seen = -1; spoken = {};
+          chat = C.mount($('mtChat'), 'meet-' + m.id, { typingName: 'الفريق', readOnly: !open, onMessages: speakNew, onTurn: speakTurn });
           chat.start();
         } else chat.setReadOnly(!open);
         renderMinutes(m);
@@ -114,18 +114,24 @@
     if (cur) out.push(cur);
     return out.filter(Boolean);
   }
-  function speakNew(msgs) {
-    if (seen < 0 || !speakOn) { seen = msgs.length; return; }
-    msgs.slice(seen).forEach(function (m) {
-      if (m.from === 'owner' || m.from === 'system' || !synth) return;
-      var v = voiceFor(m.from);
-      chunks(m.text, 180).forEach(function (part, i) {
-        var u = new SpeechSynthesisUtterance(part);
-        u.lang = 'ar-EG'; if (v) { u.voice = v; u.lang = v.lang; }
-        if (i === 0) u.onstart = function () { hook('office3dMeetingSpeak', m.from); };
-        synth.speak(u);
-      });
+  // Each finished speaker message is read aloud (and the 3D speaker highlighted) as soon as its turn ends; utterances queue in order.
+  var spoken = {};
+  function keyOf(m) { return (m.from || '') + '|' + (m.at || '') + '|' + (m.text || ''); }
+  function speakMsg(m) {
+    if (!m || m.from === 'owner' || m.from === 'system' || !synth) return;
+    var k = keyOf(m); if (spoken[k]) return; spoken[k] = true;
+    var v = voiceFor(m.from);
+    chunks(m.text, 180).forEach(function (part, i) {
+      var u = new SpeechSynthesisUtterance(part);
+      u.lang = 'ar-EG'; if (v) { u.voice = v; u.lang = v.lang; }
+      if (i === 0) u.onstart = function () { hook('office3dMeetingSpeak', m.from); };
+      synth.speak(u);
     });
+  }
+  function speakTurn(m) { if (speakOn) speakMsg(m); else if (m) spoken[keyOf(m)] = true; }
+  function speakNew(msgs) {   // fallback for messages that arrived without a turn event (e.g. polling)
+    if (seen < 0 || !speakOn) { msgs.forEach(function (m) { spoken[keyOf(m)] = true; }); seen = msgs.length; return; }
+    msgs.slice(seen).forEach(speakMsg);
     seen = msgs.length;
   }
   $('mtSpeak').onclick = function () {
