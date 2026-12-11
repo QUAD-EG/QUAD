@@ -121,6 +121,16 @@ function validateInternal(d, pricing) {
   return errs;
 }
 
+// Fresh clone: company/pricing-internal.json is local and untracked; seed it from the committed example (never overwrites).
+function ensureInternal(internalFile, exampleFile) {
+  const fs = require('fs');
+  try {
+    if (fs.existsSync(internalFile) || !fs.existsSync(exampleFile)) return false;
+    fs.copyFileSync(exampleFile, internalFile, fs.constants.COPYFILE_EXCL);
+    return true;
+  } catch { return false; }
+}
+
 // Upgrade an older company/pricing.json in place (laptops keep their own prices; the updater never overwrites it):
 // internal-only keys move to pricing-internal.json (merged, never lost) and missing modular sections come from pricing.defaults.json.
 function migrate(pubFile, internalFile, defaultsFile, writeFile) {
@@ -151,5 +161,5 @@ function migrate(pubFile, internalFile, defaultsFile, writeFile) {
   return true;
 }
 
-const API = { migrate, estimate, ownerView, stripInternal, leaksInternal, validateInternal, INTERNAL_KEYS };
+const API = { ensureInternal, migrate, estimate, ownerView, stripInternal, leaksInternal, validateInternal, INTERNAL_KEYS };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else if (typeof window !== 'undefined') window.PricingCalc = API; // same formula in the office UI calculator

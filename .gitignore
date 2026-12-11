@@ -5,3 +5,4 @@ node-runtime/
 node_modules/
 projects/
 company/metrics.jsonl
+company/pricing-internal.json

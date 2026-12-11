@@ -180,3 +180,13 @@ test('shell allowlist: drive letters glued to short flags and colon-alias npm in
   for (const c of ['cp -tC:/x a', 'mvn -fC:/x/pom.xml test', 'gradle -pC:/x', 'npx tsc -pC:/x', 'mkdir -mC:/x', 'npm i gist:abc', 'npm i foo@npm:bar']) assert.ok(ok(c.startsWith('npm') ? 'cd w && ' + c : c), c);
   for (const c of ['cd w && npm run test:unit', 'cd w && npm i -D @types/node']) assert.strictEqual(ok(c), null, c);
 });
+
+test('guard blocks inline interpreter code, env wrappers and foreign java -jar; normal commands still pass', () => {
+  const env = { QUAD_GUARD_READ: pd, QUAD_GUARD_WRITE: pd, QUAD_GUARD_DENY: '' };
+  const sh = (command, e = env) => check({ tool_name: 'Bash', cwd: pd, tool_input: { command } }, e);
+  for (const c of ['node --eval "1"', 'node -p "1"', 'node --no-warnings -e 1', 'node --print 1', 'node -r x.js a.js', 'python3 -u -c "import os"', 'python -Bc "1"', 'env curl https://x', 'env wget x', 'java -jar C:\\evil.jar', 'java -jar /tmp/x.jar', 'java -jar ../x.jar', 'java -jar target/x.jar', 'java -Xmx1g -jar x.jar'])
+    assert.ok(sh(c), 'must block: ' + c);
+  for (const e of [{ ...env, QUAD_GUARD_SHELL: '1' }]) for (const c of ['node --eval "1"', 'python3 -u -c "import os"', 'env curl https://x', 'java -jar C:\\evil.jar']) assert.ok(sh(c, e), 'shell mode must block: ' + c);
+  for (const c of ['node workspace/server.js', 'npx tsc --noEmit', 'npm test', 'python -m pytest', 'java -jar workspace/app.jar'])
+    assert.strictEqual(sh(c), null, 'must allow: ' + c);
+});

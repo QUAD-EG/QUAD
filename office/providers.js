@@ -184,7 +184,8 @@ function collectContext(dir, { allowSecret = false, deny = [], maxFile = 60000, 
       const f = path.join(d, e.name);
       if (e.isDirectory()) { if (depth < 3 && !/^(node_modules|workspace|\.git)$/.test(e.name)) walk(f, depth + 1); continue; }
       if (!e.isFile() || !/\.(json|md|txt|csv|yml|yaml)$/i.test(e.name)) continue;
-      if (/pricing-internal\.json$/i.test(e.name) && !allowSecret) continue;
+      if (/pricing-internal(\.example)?\.json$/i.test(e.name) && !allowSecret) continue;
+      if (/pricing-internal\.example\.json$/i.test(e.name) && fs.existsSync(path.join(d, 'pricing-internal.json'))) continue; // the local file wins; the template is only a fallback
       const rf = real(f); if (denied.some((x) => under(rf, x))) continue;
       let t; try { t = fs.readFileSync(f, 'utf8'); } catch (_) { continue; }
       if (t.length > maxFile) t = t.slice(0, maxFile) + '\n…(truncated)';

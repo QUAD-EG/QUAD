@@ -1075,6 +1075,7 @@ function parsePort(argv, env) {
   return p;
 }
 
+try { pcalc.ensureInternal(PRICING_INTERNAL, PRICING_INTERNAL.replace(/\.json$/, '.example.json')); } catch (e) { logClaude('pricing internal seed: ' + e.message); }
 try { pcalc.migrate(PRICING, PRICING_INTERNAL, PRICING_DEFAULTS, writeAtomic); } catch (e) { logClaude('pricing migrate: ' + e.message); }
 const BUILD = 'remote-2026-12-10-1'; // launcher compares this with its own copy and replaces an older server
 const port = parsePort(process.argv.slice(2), process.env);

@@ -26,12 +26,23 @@ function checkBash(cmd, env) {
   if (typeof cmd !== 'string' || !cmd || cmd.includes('\0')) return 'bad command';
   if (env.QUAD_GUARD_SELF_IMPROVE === '1') return checkSelfImproveBash(cmd); // wins over every other flag, secret access included
   if (env.QUAD_GUARD_ALLOW_SECRET === '1') return null;
+  const inl = inlineExecReason(cmd); if (inl) return inl;
   cmd = cmd.replace(/\/dev\/null(?![\w.\/-])/g, 'NUL_');
   if (SECRET_NAME.test(cmd) || /(^|[\s/\\'"=])company[\\/]/i.test(cmd)) return 'secret price files are off limits for this employee';
   if (/(^|[\s;&|<>('"=:])\.\.([\\/\s;&|<>)'"]|$)/.test(cmd)) return 'shell commands must stay inside the project folder (no ..)';
   if (/(^|[\s;&|<>('"=])(\/|\\|~|[A-Za-z]:[\\/])/.test(cmd)) return 'shell commands must use relative paths inside the project folder';
   if (/[`$]/.test(cmd) || /%[A-Za-z_]+%/.test(cmd)) return 'variables and command substitution are not allowed in shell commands';
   if (env.QUAD_GUARD_SHELL === '1') return checkShellAllowlist(cmd);
+  return null;
+}
+
+// Inline interpreter execution (-e/-c/--eval/--print/--require), env wrappers around blocked tools and java -jar outside workspace/.
+function inlineExecReason(cmd) {
+  if (/\bnode\b[^\n;&|]*(?:\s--?(?:eval|print|require)\b|\s-[epr]\b)/i.test(cmd)) return 'node inline code (-e/-p/--eval/--print/--require) is not allowed';
+  if (/\b(?:python|python3|py)\b[^\n;&|]*\s-[A-Za-z]*c\b/i.test(cmd)) return 'python inline code (-c) is not allowed';
+  if (/\benv\s+(?:curl|wget|ssh|scp|sudo|nc|netcat|powershell|pwsh)\b/i.test(cmd)) return 'env may not launch that command';
+  const jar = /\bjava\b[^\n;&|]*\s-jar(?:\s+(\S+))?/i.exec(cmd);
+  if (jar) { const f = (jar[1] || '').replace(/^["']|["']$/g, ''); if (!/^workspace\/[^\s]*\.jar$/i.test(f) || /(^|[\\/])\.\.([\\/]|$)/.test(f)) return 'java -jar is limited to a relative .jar inside workspace/'; }
   return null;
 }
 

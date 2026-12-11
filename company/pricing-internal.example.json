@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "updated_at": "2026-12-09T09:30:00Z",
-  "note_ar": "سري: بيقراه finance والمالك بس. مفيش sales ولا account-manager يشوفوه أبداً. كل الأرقام مثال — عدّلها.",
+  "note_ar": "نموذج: انسخه باسم pricing-internal.json (بيتعمل تلقائياً) وعدّل الأرقام. الملف الحقيقي سري ومش بيترفع على GitHub.",
   "internal_cost_per_day": null,
   "target_margin_pct": 40,
   "operating_costs": {

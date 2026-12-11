@@ -13,11 +13,11 @@ const { STAGES, createPipeline, stripFloors } = require('../pipeline.js');
 
 const ROOT = path.join(__dirname, '..', '..');
 const rj = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf-8'));
-const pub = rj('company/pricing.json'), internal = rj('company/pricing-internal.json');
+const pub = rj('company/pricing.json'), internal = rj(fs.existsSync(path.join(ROOT, 'company', 'pricing-internal.json')) ? 'company/pricing-internal.json' : 'company/pricing-internal.example.json'); // CI clones only have the example
 const AGENTS = path.join(ROOT, '.claude', 'agents');
 
 test('JSON files are valid UTF-8 with intact Arabic', () => {
-  for (const f of ['company/pricing.json', 'company/pricing-internal.json', 'company/pricing.defaults.json']) {
+  for (const f of ['company/pricing.json', 'company/pricing-internal.example.json', 'company/pricing.defaults.json']) {
     const buf = fs.readFileSync(path.join(ROOT, f));
     assert.ok(!buf.includes(Buffer.from([0xef, 0xbf, 0xbd])), f + ' has replacement chars');
     JSON.parse(buf.toString('utf-8'));
@@ -145,7 +145,7 @@ test('pipeline: only finance gets input/pricing-internal.json and may read it; s
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-pi-'));
   fs.mkdirSync(path.join(root, 'company'), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'company', 'pricing.json'), path.join(root, 'company', 'pricing.json'));
-  fs.copyFileSync(path.join(ROOT, 'company', 'pricing-internal.json'), path.join(root, 'company', 'pricing-internal.json'));
+  fs.copyFileSync(path.join(ROOT, 'company', 'pricing-internal.example.json'), path.join(root, 'company', 'pricing-internal.json'));
   const PROJECTS = path.join(root, 'projects'), pd = path.join(PROJECTS, 'P-001');
   fs.mkdirSync(path.join(pd, 'input'), { recursive: true });
   fs.writeFileSync(path.join(pd, 'input', 'request.txt'), 'موقع بسيط');
@@ -236,4 +236,18 @@ test('server: /api/pricing never exposes internal numbers; estimate and internal
   assert.strictEqual((await call(port, 'PUT', '/api/pricing', g.json)).status, 200);
   const js = await call(port, 'GET', '/pricing-calc.js');
   assert.strictEqual(js.status, 200); assert.ok(js.body.includes('window.PricingCalc'));
+});
+
+test('clean clone: pricing-internal.json is seeded from the example and never overwritten', () => {
+  const { ensureInternal } = require('../pricing-calc.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-seed-'));
+  const real = path.join(d, 'pricing-internal.json'), ex = path.join(d, 'pricing-internal.example.json');
+  assert.strictEqual(ensureInternal(real, ex), false); // no example, nothing to do
+  fs.copyFileSync(path.join(ROOT, 'company', 'pricing-internal.example.json'), ex);
+  assert.strictEqual(ensureInternal(real, ex), true);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(real, 'utf8')), JSON.parse(fs.readFileSync(ex, 'utf8')));
+  fs.writeFileSync(real, '{"schema_version":1,"mine":true}');
+  assert.strictEqual(ensureInternal(real, ex), false);
+  assert.ok(JSON.parse(fs.readFileSync(real, 'utf8')).mine);
+  assert.deepStrictEqual(validateInternal(JSON.parse(fs.readFileSync(ex, 'utf8')), pub), []);
 });
