@@ -120,3 +120,12 @@ and no `cat/type/head/tail/grep/git log/git diff`. Known limit: a node/python sc
 - Nothing is auto-applied by default (option `autoFiles` in createSelfImprove is empty): every verified fix becomes `needs_approval` with diff + test result, applied only by the owner's button in the Projects page (`/api/self-improve/<id>/decision`; refuses if the real file changed meanwhile). Red tests, stale files, deletions: never applied. Risky code is not even executed by the office.
 - Triggers: manager action `self_improve`, button on failed projects, `POST /api/self-improve`.
 - Residual risk (documented): `node --test` runs agent-written code with the user's rights (no OS sandbox); the office does not execute code with process/network reach itself, but the agent's own test runs can. `pricing.test.js` is skipped in the copy.
+
+## Paperclip integration (2026-12-11)
+Done: `COMPANY.md`, `.paperclip.yaml`, `AGENTS.md` (PR 59), `office/paperclip-bridge.js` (PR 60), `pipeline.js` + `server.js` `/api/paperclip/status` + UI pill `office/static/paperclip.js` (PR 61), edge-case hardening (AGENT_RE, null-prototype maps, off-origin guard, empty-error bodies, note coercion, GET-only status). Default engine stays `local`.
+
+### Live Verification Checklist (P-002) — not yet run against a real Paperclip
+1. Start Paperclip: `npx paperclipai test-drive` or `npx paperclipai onboard --yes` (Node 24.11+).
+2. Start QUAD with `QUAD_ENGINE=paperclip` (and `PAPERCLIP_URL=http://127.0.0.1:3100`).
+3. Confirm `GET /api/paperclip/status` returns connected and the UI pill updates.
+4. Run a minimal P-002 project intake -> backend -> qa; verify Bash commands run inside `projects/P-002/workspace/` and `pricing-internal.json` stays blocked for code agents.

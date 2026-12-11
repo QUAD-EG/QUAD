@@ -749,7 +749,7 @@ function handle(req, res) {
       const mine = pipeline.waitingItems(), owned = new Set(mine.map((w) => w.project));
       return send(res, 200, waiting(query.split('&').includes('scope=all')).filter((w) => !owned.has(w.project)).concat(mine));
     }
-    if (urlPath === '/api/paperclip/status') {
+    if (req.method === 'GET' && urlPath === '/api/paperclip/status') {
       // local mode never contacts Paperclip: the pill only needs the engine name
       if (engineName() !== 'paperclip') return send(res, 200, { engine: 'local', health: { ok: false, local: true }, budgets: { ok: false, agents: [] } });
       if (!paperclipBridge) return send(res, 200, { engine: 'paperclip', health: { ok: false, error: paperclipBridgeErr }, budgets: { ok: false, agents: [] } });
