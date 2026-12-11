@@ -38,9 +38,31 @@ function checkBash(cmd, env) {
 
 // Inline interpreter execution (-e/-c/--eval/--print/--require), env wrappers around blocked tools and java -jar outside workspace/.
 function inlineExecReason(cmd) {
-  if (/\bnode\b[^\n;&|]*(?:\s--?(?:eval|print|require)\b|\s-[epr]\b)/i.test(cmd)) return 'node inline code (-e/-p/--eval/--print/--require) is not allowed';
-  if (/\b(?:python|python3|py)\b[^\n;&|]*\s-[A-Za-z]*c\b/i.test(cmd)) return 'python inline code (-c) is not allowed';
-  if (/\benv\s+(?:curl|wget|ssh|scp|sudo|nc|netcat|powershell|pwsh)\b/i.test(cmd)) return 'env may not launch that command';
+  if (/\b(?:NODE_OPTIONS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)\b/i.test(cmd)) return 'interpreter option environment variables are not allowed';
+  // Flags are only inspected before the script name, so app arguments (node server.js -p 3000) are not mistaken for node flags.
+  for (const seg of cmd.split(/[;&|\n]/)) {
+    const toks = seg.trim().split(/\s+/).map((x) => x.replace(/^[("']+/, '').replace(/[)"']+$/, ''));
+    for (let i = 0; i < toks.length; i++) {
+      if (/^(?:.*[\\/])?node(?:\.exe)?$/i.test(toks[i])) {
+        for (let j = i + 1; j < toks.length; j++) {
+          const t = toks[j];
+          if (/^--(eval|print|require|import|loader|experimental-loader)(=|$)/i.test(t) || /^-[A-Za-z]*[epr]/.test(t)) return 'node inline code or preloads (-e/-p/-r/--eval/--print/--require/--import/--loader) are not allowed';
+          if (/^--(title|stack-size|input-type|conditions|env-file)$/.test(t) || /^-C$/.test(t)) { j++; continue; }
+          if (t.startsWith('-') || /^\d+$/.test(t)) continue;
+          break;
+        }
+      } else if (/^(?:.*[\\/])?(?:python|python3|python3\.\d+|py)(?:\.exe)?$/i.test(toks[i])) {
+        for (let j = i + 1; j < toks.length; j++) {
+          const t = toks[j];
+          if (/^-[A-Za-z]*c/.test(t)) return 'python inline code (-c) is not allowed';
+          if (/^-[WX]$/.test(t)) { j++; continue; }
+          if (t.startsWith('-')) continue;
+          break;
+        }
+      }
+    }
+  }
+  if (/\benv\b[^\n;&|]*\b(?:curl|wget|ssh|scp|sudo|nc|netcat|powershell|pwsh)\b/i.test(cmd)) return 'env may not launch that command';
   const jar = /\bjava\b[^\n;&|]*\s-jar(?:\s+(\S+))?/i.exec(cmd);
   if (jar) { const f = (jar[1] || '').replace(/^["']|["']$/g, ''); if (!/^workspace\/[^\s]*\.jar$/i.test(f) || /(^|[\\/])\.\.([\\/]|$)/.test(f)) return 'java -jar is limited to a relative .jar inside workspace/'; }
   return null;
