@@ -30,6 +30,8 @@ export function dotTexture() {
 
 function floorTex() {
   const c = cvs(1024, 1024), g = c.getContext('2d'), rows = 16, ph = 1024 / rows;
+  const rc = cvs(512, 512), rg = rc.getContext('2d'), bc = cvs(512, 512), bg = bc.getContext('2d'), hs = 0.5;
+  rg.fillStyle = '#9a9a9a'; rg.fillRect(0, 0, 512, 512); bg.fillStyle = '#808080'; bg.fillRect(0, 0, 512, 512);
   for (let r = 0; r < rows; r++) {
     let x = -rnd() * 400;
     while (x < 1024) {
@@ -37,10 +39,20 @@ function floorTex() {
       g.fillStyle = `hsl(${28 + rnd() * 6},${s}%,${l}%)`; g.fillRect(x, r * ph, len, ph);
       g.strokeStyle = 'rgba(60,30,10,.10)'; g.lineWidth = 1;
       for (let k = 0; k < 7; k++) { const yy = r * ph + rnd() * ph; g.beginPath(); g.moveTo(x, yy); g.lineTo(x + len, yy + (rnd() - .5) * 4); g.stroke(); }
+      const v = 110 + rnd() * 70; rg.fillStyle = `rgb(${v},${v},${v})`; rg.fillRect(x * hs, r * ph * hs, len * hs, ph * hs);
+      bg.strokeStyle = 'rgba(150,150,150,.35)'; bg.lineWidth = 1;
+      for (let k = 0; k < 7; k++) { const yy = (r * ph + rnd() * ph) * hs; bg.beginPath(); bg.moveTo(x * hs, yy); bg.lineTo((x + len) * hs, yy + (rnd() - .5) * 2); bg.stroke(); }
+      bg.strokeStyle = '#000'; bg.lineWidth = 2; bg.strokeRect(x * hs, r * ph * hs, len * hs, ph * hs);
       g.strokeStyle = 'rgba(40,20,5,.45)'; g.lineWidth = 2; g.strokeRect(x, r * ph, len, ph); x += len;
     }
   }
-  return mkTex(c, [W.W / 4, W.D / 4]);
+  const rep = [W.W / 4, W.D / 4], lin = (cv) => { const t = new THREE.CanvasTexture(cv); t.anisotropy = 8; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); return t; };
+  return { map: mkTex(c, rep), roughnessMap: lin(rc), bumpMap: lin(bc) };
+}
+function softTex() {   // radial soft blob: contact shadows + downlight pools
+  const c = cvs(128, 128), g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
 }
 function screenTex(kind) {
   const c = cvs(256, 160), g = c.getContext('2d');
@@ -60,11 +72,6 @@ function screenTex(kind) {
 function skyTex() {
   const c = cvs(1024, 256), g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
   gr.addColorStop(0, '#5b9be0'); gr.addColorStop(0.7, '#cfe4fa'); gr.addColorStop(1, '#eaf2fb'); g.fillStyle = gr; g.fillRect(0, 0, 1024, 256);
-  for (let i = 0; i < 40; i++) {
-    const w = 30 + rnd() * 50, h = 40 + rnd() * 110, x = rnd() * 1024; g.fillStyle = `rgba(${120 + rnd() * 30},${140 + rnd() * 30},${170 + rnd() * 30},.8)`;
-    g.fillRect(x, 256 - h, w, h); g.fillStyle = 'rgba(255,255,255,.35)';
-    for (let y = 256 - h + 6; y < 250; y += 10) for (let xx = x + 4; xx < x + w - 4; xx += 9) if (rnd() > .4) g.fillRect(xx, y, 4, 5);
-  }
   return mkTex(c);
 }
 function boardTex() {
@@ -91,11 +98,13 @@ function box(p, w, h, d, m, x, y, z, o = {}) {
 }
 
 export function buildWorld(scene) {
+  const phone = matchMedia('(max-width:760px)').matches;
+  scene.fog = new THREE.FogExp2(0xcfd8e3, 0.012);
   const mats = {
     wall: M(0xf3f1ec, 0.9), wood: M(0xb98a5c, 0.5), darkWood: M(0x5a3a22, 0.45), metal: M(0x2b2f36, 0.4, 0.7), white: M(0xf4f4f5, 0.5),
-    glass: M(0xaed8f0, 0.05, 0.1, { transparent: true, opacity: 0.18, depthWrite: false }), black: M(0x15181d, 0.4, 0.3),
+    glass: new THREE.MeshPhysicalMaterial({ color: 0xaed8f0, roughness: 0.06, metalness: 0.05, clearcoat: 1.0, clearcoatRoughness: 0.08, transparent: true, opacity: 0.22, depthWrite: false }), black: M(0x15181d, 0.4, 0.3),
     fabric: M(0x3b4a63, 0.9), leather: M(0x2a1d16, 0.45), couch: M(0x6b7f8f, 0.9), pot: M(0xc2704d, 0.8), leaf: M(0x2f7d3b, 0.7),
-    carpetM: M(0x8d99a8, 1), carpetT: M(0x6f8f93, 1), light: M(0xfff1d6, 0.5, 0, { emissive: 0xfff1d6, emissiveIntensity: 1.6 }),
+    carpetM: M(0x8d99a8, 1), carpetT: M(0x6f8f93, 1), pad: M(0x23272e, 0.95), light: M(0xfff1d6, 0.5, 0, { emissive: 0xfff1d6, emissiveIntensity: 1.6 }),
   };
   const pickables = [], screens = new Map(), root = new THREE.Group(); scene.add(root);
 
@@ -103,11 +112,11 @@ export function buildWorld(scene) {
   scene.add(new THREE.HemisphereLight(0xdfeaff, 0x8a6f55, LIGHT.hemi), new THREE.AmbientLight(0xffffff, LIGHT.ambient));
   const sun = new THREE.DirectionalLight(0xfff2dd, LIGHT.sun); sun.position.set(7, 14, -12); sun.target.position.set(0, 0, 0);
   sun.castShadow = true; sun.shadow.mapSize.set(LIGHT.shadowSize, LIGHT.shadowSize);
-  Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 16, bottom: -16, near: 1, far: 50 });
+  Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 11, bottom: -11, near: 1, far: 50 });
   sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun, sun.target);
 
   // floor + walls
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W.W, W.D), M(0xffffff, 0.55, 0, { map: floorTex() }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W.W, W.D), M(0xffffff, 0.55, 0, floorTex()));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; root.add(floor);
   box(root, W.W + 0.4, 0.2, W.D + 0.4, mats.darkWood, 0, -0.11, 0, { cast: false });
   box(root, 0.2, W.WALL_H, W.D, mats.wall, -W.W / 2 - 0.1, W.WALL_H / 2, 0);
@@ -117,14 +126,32 @@ export function buildWorld(scene) {
   const gl = box(root, W.W, W.WALL_H - 1.25, 0.04, mats.glass, 0, 0.8 + (W.WALL_H - 1.25) / 2, zb, { cast: false });
   for (let x = -W.W / 2; x <= W.W / 2 + 0.01; x += 2.5) box(root, 0.09, W.WALL_H - 1.2, 0.12, mats.metal, x, 0.8 + (W.WALL_H - 1.2) / 2, zb + 0.02, { cast: false });
   box(root, W.W, 0.06, 0.12, mats.metal, 0, 1.9, zb + 0.02, { cast: false });
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(90, 22), new THREE.MeshBasicMaterial({ map: skyTex(), toneMapped: false }));
-  sky.position.set(0, 7, zb - 20); root.add(sky); gl.userData.win = true;
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(260, 90), new THREE.MeshBasicMaterial({ map: skyTex(), toneMapped: false, fog: false }));
+  sky.position.set(0, 20, zb - 90); root.add(sky); gl.userData.win = true;
+  // 3D city skyline: one InstancedMesh of low-poly towers at varied depths (real parallax when orbiting)
+  {
+    const N = phone ? 60 : 76, bm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
+    const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bm, N), dm = new THREE.Object3D(), cc = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      const w = 3 + rnd() * 6, d = 3 + rnd() * 6, h = 6 + Math.pow(rnd(), 1.8) * 24, x = -90 + (i / N) * 180 + (rnd() - .5) * 4, z = zb - 16 - rnd() * 70;
+      dm.position.set(x, h / 2 - 1, z); dm.scale.set(w, h, d); dm.updateMatrix(); city.setMatrixAt(i, dm.matrix);
+      cc.setHSL(0.58 + rnd() * 0.05, 0.14 + rnd() * 0.12, 0.2 + rnd() * 0.2); city.setColorAt(i, cc);
+    }
+    city.instanceMatrix.needsUpdate = true; city.instanceColor.needsUpdate = true; root.add(city);
+  }
 
   // ceiling light panels (hung, no ceiling so the camera can look in)
   for (const x of [-9, -3, 3]) for (const z of [-6, 0, 6]) {
     box(root, 2.4, 0.05, 0.5, mats.light, x, 3.25, z, { cast: false });
     box(root, 0.02, 0.2, 0.02, mats.metal, x - 1, 3.4, z, { cast: false }); box(root, 0.02, 0.2, 0.02, mats.metal, x + 1, 3.4, z, { cast: false });
   }
+
+  // soft contact shadows + warm downlight pools (flat, depthWrite off)
+  const softT = softTex(), shadowM = new THREE.MeshBasicMaterial({ map: softT, color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false, fog: false });
+  const poolM = new THREE.MeshBasicMaterial({ map: softT, color: 0xffd9a0, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  const flat = (p, m, w, d, x, z, y = 0.012) => { const f = new THREE.Mesh(geo2(w, d), m); f.rotation.x = -Math.PI / 2; f.position.set(x, y, z); f.renderOrder = 1; p.add(f); return f; };
+  const g2 = new Map(); const geo2 = (w, d) => { const k = w + ',' + d; if (!g2.has(k)) g2.set(k, new THREE.PlaneGeometry(w, d)); return g2.get(k); };
+  if (!phone) for (const x of [-9, -3, 3]) for (const z of [-6, 0, 6]) flat(root, poolM, 3.6, 2.4, x, z, 0.015);
 
   // shared furniture parts
   const hub = new THREE.CylinderGeometry(0.035, 0.035, 0.3, 8), wheel = new THREE.SphereGeometry(0.03, 6, 6);
@@ -161,9 +188,9 @@ export function buildWorld(scene) {
     dm.rotation.x = -Math.PI / 2; dm.position.set(-13.1, 0.02, W.ROW_Z[r] + 0.6); root.add(dm);
     ids.forEach((id, i) => {
       const L = LAYOUT.get(id), g = new THREE.Group(); g.position.set(L.x, 0, L.z); root.add(g);
-      desk(g, 1.6, 0.75, mats.wood); monitor(g, id, tex4[(r + i) % 4], -0.17);
-      box(g, 0.42, 0.015, 0.14, mats.black, 0, 0.77, 0.13); box(g, 0.06, 0.02, 0.1, mats.black, 0.35, 0.77, 0.13);
-      const mug = new THREE.Mesh(mugG, mugM); mug.position.set(0.6, 0.8, 0.0); mug.castShadow = true; g.add(mug);
+      flat(g, shadowM, 2.4, 1.7, 0, 0.35); desk(g, 1.6, 0.75, mats.wood); monitor(g, id, tex4[(r + i) % 4], -0.17);
+      box(g, 0.56, 0.004, 0.26, mats.pad, 0, 0.762, 0.12, { cast: false }); box(g, 0.42, 0.015, 0.14, mats.black, 0, 0.77, 0.13); box(g, 0.06, 0.02, 0.1, mats.black, 0.35, 0.77, 0.13);
+      if (rnd() > 0.45) { const mug = new THREE.Mesh(mugG, mugM); mug.position.set(0.6, 0.8, 0.0); mug.castShadow = true; g.add(mug); }
       const c = chair(i % 2 ? mats.fabric : M(0x2f3a4f, 0.9)); c.position.set(0, 0, W.CHAIR_DZ); c.rotation.y = Math.PI; g.add(c);
       if (i < ids.length - 1) box(g, 0.03, 0.5, 1.0, mats.glass, W.DESK_DX / 2, 0.99, 0, { cast: false });
     });
@@ -186,6 +213,7 @@ export function buildWorld(scene) {
   box(lg, 0.2, 0.3, 0.9, mats.couch, -1.2, 0.55, 0); box(lg, 0.2, 0.3, 0.9, mats.couch, 1.2, 0.55, 0);
   box(lg, 0.7, 0.12, 0.7, M(0xd9a441, 0.9), -0.6, 0.56, -0.05).rotation.y = 0.3; box(lg, 0.7, 0.12, 0.7, M(0xc2554a, 0.9), 0.6, 0.56, -0.05).rotation.y = -0.2;
   box(lg, 1.1, 0.04, 0.6, mats.white, 0, 0.4, -1.4); for (const sx of [-0.45, 0.45]) for (const sz of [-1.15, -1.65]) box(lg, 0.04, 0.38, 0.04, mats.metal, sx, 0.19, sz);
+  flat(lg, shadowM, 3.2, 1.8, 0, 0.1, 0.02);
   lg.rotation.y = Math.PI; lg.position.z = 7.4;
 
   // coffee corner + water cooler
@@ -230,7 +258,16 @@ export function buildWorld(scene) {
   return {
     pickables, root,
     setScreen(id, on) { const m = screens.get(id); if (m) m.emissiveIntensity = on ? 1 : 0.3; },
-    envScene() { const s = new THREE.Scene(), m = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.MeshBasicMaterial({ side: THREE.BackSide, map: skyTex() })); s.add(m);
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshBasicMaterial({ color: 0xffffff })); p.position.y = 7; p.rotation.x = Math.PI / 2; s.add(p); return s; },
+    envScene() {   // studio interior baked by PMREM: warm floor bounce, cool window panel, dark framing, ceiling strips
+      const s = new THREE.Scene(), c = cvs(1024, 512), g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 512);
+      gr.addColorStop(0, '#d9dde3'); gr.addColorStop(0.42, '#6d7078'); gr.addColorStop(0.5, '#4a4a4c'); gr.addColorStop(0.58, '#8a6a4c'); gr.addColorStop(1, '#c79a68');
+      g.fillStyle = gr; g.fillRect(0, 0, 1024, 512);
+      g.fillStyle = '#bfe0ff'; g.fillRect(300, 150, 360, 150);            // cool window sky panel
+      g.fillStyle = '#1b1d22'; for (let x = 300; x <= 660; x += 60) g.fillRect(x - 4, 140, 8, 170); g.fillRect(296, 140, 368, 10); g.fillRect(296, 300, 368, 10);
+      g.fillStyle = '#fff4dc'; for (let k = 0; k < 6; k++) g.fillRect(40 + k * 170, 60, 110, 14);   // ceiling light strips
+      g.fillStyle = '#16181c'; g.fillRect(0, 240, 1024, 6); for (let k = 0; k < 4; k++) g.fillRect(k * 256 + 120, 100, 10, 150);   // structure
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping;
+      s.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.MeshBasicMaterial({ side: THREE.BackSide, map: t })));
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(10, 4), new THREE.MeshBasicMaterial({ color: 0xffffff })); p.position.y = 7; p.rotation.x = Math.PI / 2; s.add(p); return s; },
   };
 }

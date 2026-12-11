@@ -51,11 +51,11 @@ export const SIT_POSE = {
 };
 
 export const CAMERA = {
-  view3d: { pos: [14, 8.5, 21.5], tgt: [0.5, 0.8, 0] },
+  view3d: { pos: [15.5, 9.2, 24.5], tgt: [1.5, 0.8, 0] },
   top: { pos: [0, 34, 0.01], tgt: [0, 0, 0] },
   fov: 45, minDist: 4, maxDist: 48, maxPolar: 1.48, bounds: 16, animMs: 800,
 };
-export const LIGHT = { exposure: 1.0, sun: 2.8, hemi: 0.9, ambient: 0.2, env: 0.45, pixelRatioCap: 2, shadowSize: 2048 };
+export const LIGHT = { exposure: 1.0, sun: 2.8, hemi: 0.62, ambient: 0.1, env: 0.45, pixelRatioCap: 2, shadowSize: 2048 };
 export const TINTS = [0xffffff, 0xd6e4ff, 0xffdcd2, 0xd8f0d8, 0xf0e2c0, 0xe0d4f2, 0xc9d6df, 0xf5d0e0];
 export const BUBBLE_LINES = ['تمام، هبعتلك الملف', 'خلّصت الجزء بتاعي', 'محتاج مراجعة سريعة', 'ممتاز، كمّل', 'ثواني وأرجعلك',
   'الموضوع ده مهم', 'شكلها كده تمام', 'نظبط التفاصيل بعدين'];
