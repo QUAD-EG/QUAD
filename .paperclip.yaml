@@ -1,0 +1,25 @@
+version: 1
+company: quad
+skills_dir: ./skills
+agents_dir: ./.claude/agents
+projects_dir: ./projects
+governance:
+  approval_gates:
+    - intake
+    - finance
+    - uiux
+    - devops
+    - sales
+    - account-manager
+  secret_files:
+    - company/pricing-internal.json   # readable by finance only
+    - office/data/**                  # never readable by any agent
+  secret_file_access:
+    company/pricing-internal.json: [finance]
+    "office/data/**": []
+  forbid_powershell_in_deliverables: true
+runtimes:
+  default:
+    adapter: claude-code
+    hooks:
+      PreToolUse: ./office/guard.js   # applies to code/shell agents
