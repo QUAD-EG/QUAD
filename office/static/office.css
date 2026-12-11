@@ -244,3 +244,33 @@ section[hidden]{display:none!important}
 #tab-providers .pv-msg { min-height: 1.4em; margin: 6px 0; }
 #tab-providers .pv-msg.err { color: #f87171; }
 #tab-providers input, #tab-providers select, #tab-providers button { font: inherit; padding: 6px 10px; border-radius: 6px; }
+
+/* ---------- dock: 11 buttons stay inside the viewport ---------- */
+#dock{max-width:calc(100vw - 24px);overflow-x:auto;overflow-y:hidden;padding-top:10px;scrollbar-width:none}
+#dock::-webkit-scrollbar{display:none}
+#dock button{flex:0 0 auto}
+#dock button[hidden]{display:none}
+
+/* ---------- chat upgrade: search, attachments, stop, streaming, rich markdown ---------- */
+.chat-search{width:100%;box-sizing:border-box;margin-bottom:6px;padding:6px 10px;border-radius:10px;border:1px solid #cbd5e1;font:inherit;font-size:13px}
+.msg-row[hidden]{display:none}
+.chat-row .stop-btn{background:#dc2626;color:#fff;border:0;border-radius:10px;padding:0 12px;cursor:pointer}
+.chat-row .clip{background:transparent;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer;padding:0 8px}
+.chat-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
+.att-chip{display:inline-flex;align-items:center;gap:6px;background:#e0e7ff;color:#1e293b;border-radius:12px;padding:3px 10px;font-size:12px;text-decoration:none}
+.att-x{background:transparent;border:0;cursor:pointer;color:inherit;padding:0}
+.msg-img{display:block;max-width:240px;max-height:200px;border-radius:8px;margin-top:6px}
+.tool-pill{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:12px;background:#ffffff22;border:1px solid #94a3b855;font-size:12px;opacity:.85}
+.tool-pill[hidden]{display:none}
+.msg-live{min-height:1.2em}
+.msg-codewrap{position:relative;margin-top:6px}
+.msg-codewrap .msg-code{margin-top:0}
+.code-copy{position:absolute;top:4px;inset-inline-end:6px;z-index:1;background:#ffffff1f;color:#e5e7eb;border:0;border-radius:6px;font-size:11px;padding:2px 8px;cursor:pointer}
+.code-copy:hover,.code-copy:focus-visible{background:#ffffff3a}
+.msg-h{font-weight:700;margin-top:8px}
+.msg-h1{font-size:1.25em}.msg-h2{font-size:1.12em}.msg-h3{font-size:1.02em}
+.msg-quote{margin:6px 0 0;padding:2px 10px;border-inline-start:3px solid #818cf8;opacity:.9}
+.msg-tablewrap{overflow-x:auto;margin-top:6px}
+.msg-table{border-collapse:collapse;font-size:.95em}
+.msg-table th,.msg-table td{border:1px solid #94a3b866;padding:3px 8px;text-align:start}
+.msg-table th{background:#94a3b822}

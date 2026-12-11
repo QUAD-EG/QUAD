@@ -21,7 +21,7 @@
     return a;
   }
 
-  // Safe Markdown: DOM nodes only (textContent), never innerHTML. Supports ``` code blocks, `code`, **bold**, *italic*, [text](http(s) url), "- " lists.
+  // Safe Markdown: DOM nodes only (textContent), no HTML parsing. Supports headings, quotes, tables, ``` code blocks, `code`, **bold**, *italic*, [text](http(s) url), "- " lists.
   function inline(parent, text) {
     var re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:https?:\/\/)[^)\s]+\))/g, last = 0, m;
     while ((m = re.exec(text))) {
@@ -35,6 +35,13 @@
     }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
   }
+  function flashBtn(b, label, fn) {
+    b.onclick = function () {
+      fn().then(function () { b.textContent = '✓'; }, function () { b.textContent = '✖'; })
+        .then(function () { setTimeout(function () { b.textContent = label; }, 1500); });
+    };
+  }
+  function cells(ln) { return ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); }); }
   function markdown(text) {
     var box = el('div', { 'class': 'msg-text' }), lines = String(text || '').split('\n'), i = 0, para = null, list = null;
     function flush() { para = null; list = null; }
@@ -43,7 +50,24 @@
       if (/^```/.test(ln)) {
         flush(); var code = []; i++;
         while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
-        i++; var pre = el('pre', { 'class': 'msg-code', dir: 'ltr' }); pre.appendChild(el('code', {}, code.join('\n'))); box.appendChild(pre); continue;
+        i++; var wrapc = el('div', { 'class': 'msg-codewrap' }), src = code.join('\n');
+        var cb = el('button', { type: 'button', 'class': 'code-copy' }, 'نسخ الكود'); flashBtn(cb, 'نسخ الكود', function () { return copyText(src); });
+        var pre = el('pre', { 'class': 'msg-code', dir: 'ltr' }); pre.appendChild(el('code', {}, src));
+        wrapc.append(cb, pre); box.appendChild(wrapc); continue;
+      }
+      var hd = /^(#{1,3})\s+(.*)$/.exec(ln);
+      if (hd) { flush(); var h = el('div', { 'class': 'msg-h msg-h' + hd[1].length, role: 'heading', 'aria-level': String(hd[1].length + 2) }); inline(h, hd[2]); box.appendChild(h); i++; continue; }
+      if (/^\s*>\s?/.test(ln)) {
+        flush(); var q = el('blockquote', { 'class': 'msg-quote' }), first = true;
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) { if (!first) q.appendChild(document.createElement('br')); inline(q, lines[i].replace(/^\s*>\s?/, '')); first = false; i++; }
+        box.appendChild(q); continue;
+      }
+      if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0) {
+        flush(); var tw = el('div', { 'class': 'msg-tablewrap' }), tb = el('table', { 'class': 'msg-table' }), th = el('thead'), hr = el('tr');
+        cells(ln).forEach(function (c) { var t = el('th'); inline(t, c); hr.appendChild(t); }); th.appendChild(hr); tb.appendChild(th);
+        var tbody = el('tbody'); i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { var tr = el('tr'); cells(lines[i]).forEach(function (c) { var d = el('td'); inline(d, c); tr.appendChild(d); }); tbody.appendChild(tr); i++; }
+        tb.appendChild(tbody); tw.appendChild(tb); box.appendChild(tw); continue;
       }
       var li = /^\s*[-*]\s+(.*)$/.exec(ln);
       if (li) { if (!list) { para = null; list = el('ul', { 'class': 'msg-list' }); box.appendChild(list); } var item = el('li'); inline(item, li[1]); list.appendChild(item); i++; continue; }
@@ -63,13 +87,12 @@
     });
   }
   function copyBtn(text) {
-    var b = el('button', { type: 'button', 'class': 'msg-copy', title: 'نسخ', 'aria-label': 'نسخ الرسالة' }, '⧉');
-    b.onclick = function () {
-      copyText(text).then(function () { b.textContent = '✓'; }, function () { b.textContent = '✖'; })
-        .then(function () { setTimeout(function () { b.textContent = '⧉'; }, 1500); });
-    };
+    var b = el('button', { type: 'button', 'class': 'msg-copy', title: 'نسخ', 'aria-label': 'نسخ الرسالة' }, 'نسخ');
+    flashBtn(b, 'نسخ', function () { return copyText(text); });
     return b;
   }
+  var UP_EXT = /\.(txt|md|json|csv|js|ts|py|png|jpe?g|webp)$/i, UP_MAX = 5 * 1024 * 1024;
+  function upUrl(ch, file) { return '/api/chat/uploads/' + encodeURIComponent(ch) + '/' + encodeURIComponent(file); }
 
   // mount(container, channel, opts{showSender, typingName, onMessages, readOnly}) -> {start, stop, setReadOnly}
   function mount(box, channel, opts) {
@@ -84,13 +107,73 @@
     var ta = el('textarea', { id: uid, rows: '2', placeholder: 'اكتب أو اتكلم… (Enter للإرسال، Shift+Enter سطر جديد)' });
     var mic = el('button', { type: 'button', 'class': 'mic', 'aria-pressed': 'false', title: 'اتكلم بدل ما تكتب' }, '🎤 اتكلم');
     var btn = el('button', { type: 'submit', 'class': 'primary' }, 'إرسال');
-    var row = el('div', { 'class': 'chat-row' }); row.append(ta, mic, btn);
+    var stopBtn = el('button', { type: 'button', 'class': 'stop-btn', 'aria-label': 'إيقاف الرد' }, 'إيقاف'); stopBtn.hidden = true;
+    var clip = el('button', { type: 'button', 'class': 'clip', title: 'أرفق ملف أو صورة', 'aria-label': 'أرفق ملف' }, '📎');
+    var fileIn = el('input', { type: 'file', 'class': 'sr-only', accept: '.txt,.md,.json,.csv,.js,.ts,.py,.png,.jpg,.jpeg,.webp', multiple: 'multiple', tabindex: '-1', 'aria-hidden': 'true' });
+    var chips = el('div', { 'class': 'chat-chips' }); chips.hidden = true;
+    var search = el('input', { type: 'search', 'class': 'chat-search', placeholder: 'بحث في الرسائل...', 'aria-label': 'بحث في الرسائل' });
+    var row = el('div', { 'class': 'chat-row' }); row.append(ta, clip, mic, stopBtn, btn);
     var vnote = el('div', { 'class': 'chat-err', role: 'status' }); vnote.hidden = true;
-    form.append(lb, row, vnote); box.append(list, typing, err, form);
+    form.append(lb, chips, row, fileIn, vnote); box.append(search, list, typing, err, form);
     var voice = window.OfficeVoice ? window.OfficeVoice.attach(ta, mic, vnote) : null;
     var timer = null, busy = false, loaded = false, fast = null, polling = false, active = true, es = null;
 
-    var shown = [], prevFrom = null;
+    var shown = [], prevFrom = null, lastMsg = null, sb = null, pending = [], upBusy = 0;
+    function applySearch() {
+      var q = search.value.trim().toLowerCase();
+      Array.prototype.forEach.call(list.querySelectorAll('.msg-row'), function (r) { if (r.classList.contains('streaming')) return; r.hidden = Boolean(q) && (r.dataset.q || '').indexOf(q) < 0; });
+    }
+    search.addEventListener('input', applySearch);
+    // "إعادة التوليد" only on the latest assistant message (and never while a reply is streaming)
+    function markRegen() {
+      Array.prototype.forEach.call(list.querySelectorAll('.msg-regen'), function (b) { b.parentNode.removeChild(b); });
+      if (!lastMsg || lastMsg.from === 'owner' || lastMsg.from === 'system' || sb) return;
+      var rows = list.querySelectorAll('.msg-row'); var foot = rows.length ? rows[rows.length - 1].querySelector('small') : null; if (!foot) return;
+      var rb = el('button', { type: 'button', 'class': 'msg-copy msg-regen', 'aria-label': 'إعادة توليد الرد' }, 'إعادة التوليد');
+      rb.onclick = function () {
+        rb.disabled = true;
+        fetch('/api/chat/' + encodeURIComponent(channel) + '/regenerate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw (j.errors || [])[0] || 'تعذّرت إعادة التوليد'; }); })
+          .then(function () { err.hidden = true; poll(); })
+          .catch(function (e) { rb.disabled = false; err.hidden = false; err.textContent = typeof e === 'string' ? e : 'تعذّرت إعادة التوليد'; });
+      };
+      foot.appendChild(rb);
+    }
+    // Live reply bubble, updated in place (no list rebuild) from SSE delta/tool events
+    function setStreaming(on) { stopBtn.hidden = !on; if (!on && sb) { sb = null; } }
+    var paintQ = false;
+    function paintStream() {
+      if (paintQ || !sb) return; paintQ = true;
+      requestAnimationFrame(function () {
+        paintQ = false; if (!sb) return;
+        var stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+        sb.body.textContent = ''; if (sb.raw) sb.body.appendChild(markdown(sb.raw)); else sb.body.appendChild(el('span', { 'class': 'dots', 'aria-hidden': 'true' }, '●●●'));
+        sb.pill.hidden = !sb.tool; sb.pill.textContent = sb.tool ? 'جاري استخدام: ' + sb.tool : '';
+        if (stick) list.scrollTop = list.scrollHeight;
+      });
+    }
+    function onStream(kind, d) {
+      if (!active || !d) return;
+      if (kind === 'delta' || kind === 'tool') {
+        if (!sb || sb.id !== d.id) {
+          var rid = /^(team|manager|meet-)/.test(channel) ? 'orchestrator' : channel;
+          var who = opts.typingName || titles[rid] || 'الموظف';
+          var wrap = el('div', { 'class': 'msg-row theirs streaming' }), b = el('div', { 'class': 'msg msg-agent' });
+          var body = el('div', { 'class': 'msg-live' }), pill = el('div', { 'class': 'tool-pill', role: 'status' }); pill.hidden = true;
+          b.append(el('strong', {}, who), body, pill); wrap.append(avatar(rid), b);
+          var e0 = list.querySelector('.empty'); if (e0) list.removeChild(e0);
+          sb = { id: d.id, wrap: wrap, body: body, pill: pill, raw: '', tool: '', base: shownAgents() };
+          list.appendChild(wrap); setStreaming(true); markRegen();
+        }
+        if (kind === 'delta') { sb.raw += d.text || ''; sb.tool = ''; } else sb.tool = String(d.tool || '');
+        paintStream();
+      } else {   // done | error
+        if (sb && sb.id === d.id) { try { list.removeChild(sb.wrap); } catch (e) { /* gone */ } sb = null; }
+        setStreaming(false); if (kind === 'error') { err.hidden = false; err.textContent = 'الرد ماوصلش: ' + (d.error || ''); }
+        poll();
+      }
+    }
+    function shownAgents() { return list.querySelectorAll('.msg-row.theirs:not(.streaming)').length; }
     function keyOf(m) { return (m.from || '') + '|' + (m.at || '') + '|' + (m.text || ''); }
     function addMsg(m) {
       if (m.from === 'system') { list.appendChild(el('div', { 'class': 'msg-sys' }, m.text || '')); prevFrom = null; return; }
@@ -98,8 +181,15 @@
       var wrap = el('div', { 'class': 'msg-row ' + (own ? 'mine' : 'theirs') + (grouped ? ' grouped' : '') });
       var b = el('div', { 'class': 'msg ' + (own ? 'msg-owner' : 'msg-agent') });
       if (!own && !grouped && opts.showSender !== false) b.appendChild(el('strong', {}, nameOf(m.from)));
-      b.appendChild(markdown(m.text || ''));
+      if (m.text) b.appendChild(markdown(m.text));
+      (Array.isArray(m.attachments) ? m.attachments : []).forEach(function (a) {
+        if (!a || typeof a.file !== 'string') return;
+        var u = upUrl(channel, a.file);
+        if (/^image\//.test(a.mime || '')) { var im = el('img', { 'class': 'msg-img', src: u, alt: a.name || 'صورة', loading: 'lazy' }); b.appendChild(im); }
+        else b.appendChild(el('a', { 'class': 'att-chip', href: u, target: '_blank', rel: 'noopener noreferrer', download: a.name || 'file' }, '📄 ' + (a.name || 'ملف')));
+      });
       var foot = el('small', {}, fmt(m.at)); foot.appendChild(copyBtn(m.text || '')); b.appendChild(foot);
+      wrap.dataset.q = String(m.text || '').toLowerCase();
       wrap.append(grouped ? el('span', { 'class': 'av av-gap', 'aria-hidden': 'true' }) : avatar(m.from), b);
       list.appendChild(wrap); prevFrom = m.from;
     }
@@ -112,8 +202,14 @@
       if (!extend) { list.textContent = ''; prevFrom = null; shown = []; }
       if (!msgs.length) list.appendChild(el('div', { 'class': 'empty' }, 'مفيش رسايل لسه. ابدأ المحادثة.'));
       else { var e0 = list.querySelector('.empty'); if (e0) list.removeChild(e0); }
+      if (sb) { try { list.removeChild(sb.wrap); } catch (e) { /* not attached */ } }
       msgs.slice(shown.length).forEach(addMsg);
       shown = keys;
+      lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+      var agents = msgs.filter(function (x) { return x.from !== 'owner' && x.from !== 'system'; }).length;
+      if (sb && agents > sb.base) { sb = null; setStreaming(false); }   // the finished message arrived: the live bubble is replaced by it
+      if (sb) list.appendChild(sb.wrap);
+      markRegen(); applySearch();
       if (stick) list.scrollTop = list.scrollHeight;
       loaded = true;
       if (opts.onMessages) opts.onMessages(msgs);
@@ -159,6 +255,9 @@
         var d; try { d = JSON.parse(ev.data); } catch (e) { return; }
         err.hidden = true; render(Array.isArray(d.messages) ? d.messages : []); status();
       });
+      ['delta', 'tool', 'done', 'error'].forEach(function (k) {
+        es.addEventListener(k, function (ev) { var d = null; try { d = JSON.parse(ev.data); } catch (e) { return; } onStream(k, d); });
+      });
       es.onerror = function () { setPoll(5000); };   // EventSource retries by itself; polling covers the gap
     }
     function loginBtn() {
@@ -167,13 +266,54 @@
       b.onclick = function () { if (window.QuadAuth) window.QuadAuth.open(); };
       typing.appendChild(b);
     }
+    stopBtn.onclick = function () {
+      stopBtn.disabled = true;
+      fetch('/api/chat/' + encodeURIComponent(channel) + '/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        .catch(function () {}).then(function () { stopBtn.disabled = false; });
+    };
+    // Attachments: uploaded one by one (JSON + base64) right after they are picked or pasted; chips show them until sent.
+    function paintChips() {
+      chips.textContent = ''; chips.hidden = !pending.length && !upBusy;
+      pending.forEach(function (a, i) {
+        var c = el('span', { 'class': 'att-chip' }, (/^image\//.test(a.mime) ? '🖼 ' : '📄 ') + a.name);
+        var x = el('button', { type: 'button', 'class': 'att-x', 'aria-label': 'شيل المرفق ' + a.name }, '✕');
+        x.onclick = function () { pending.splice(i, 1); paintChips(); };
+        c.appendChild(x); chips.appendChild(c);
+      });
+      if (upBusy) chips.appendChild(el('span', { 'class': 'att-chip' }, 'جاري الرفع…'));
+    }
+    function addFile(f) {
+      if (!f) return;
+      if (pending.length + upBusy >= 3) { err.hidden = false; err.textContent = 'الحد الأقصى 3 مرفقات في الرسالة'; return; }
+      var nm = f.name || ('image-' + Date.now() + '.png');
+      if (!UP_EXT.test(nm)) { err.hidden = false; err.textContent = 'نوع الملف مش مسموح (txt, md, json, csv, js, ts, py, png, jpg, webp)'; return; }
+      if (f.size > UP_MAX) { err.hidden = false; err.textContent = 'الملف أكبر من 5 ميجا'; return; }
+      upBusy++; paintChips();
+      var fr = new FileReader();
+      fr.onload = function () {
+        var b64 = String(fr.result || '').split(',')[1] || '';
+        fetch('/api/chat/' + encodeURIComponent(channel) + '/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nm, mime: f.type || '', dataBase64: b64 }) })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw (j.errors || [])[0] || 'الرفع فشل (' + r.status + ')'; return j; }); })
+          .then(function (j) { pending.push({ file: j.file, name: j.name, mime: j.mime }); err.hidden = true; })
+          .catch(function (e) { err.hidden = false; err.textContent = typeof e === 'string' ? e : 'الرفع فشل'; })
+          .then(function () { upBusy--; paintChips(); });
+      };
+      fr.onerror = function () { upBusy--; paintChips(); err.hidden = false; err.textContent = 'تعذّرت قراءة الملف'; };
+      fr.readAsDataURL(f);
+    }
+    clip.onclick = function () { fileIn.click(); };
+    fileIn.addEventListener('change', function () { Array.prototype.forEach.call(fileIn.files || [], addFile); fileIn.value = ''; });
+    ta.addEventListener('paste', function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      Array.prototype.forEach.call(items, function (it) { if (it.kind === 'file' && /^image\/(png|jpeg|webp)$/.test(it.type)) { var f = it.getAsFile(); if (f) { e.preventDefault(); addFile(f); } } });
+    });
     function send() {
-      var text = ta.value.trim(); if (!text || busy) return;
+      var text = ta.value.trim(); if ((!text && !pending.length) || busy || upBusy) return;
       if (voice && voice.active()) voice.stop();
       busy = true; btn.disabled = true;
-      fetch('/api/chat/' + encodeURIComponent(channel), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text }) })
+      fetch('/api/chat/' + encodeURIComponent(channel), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending.length ? { text: text, attachments: pending } : { text: text }) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw j.error || (j.errors || [])[0] || 'السيرفر رد بخطأ (' + r.status + ')'; }); })
-        .then(function () { ta.value = ''; err.hidden = true; poll(); })
+        .then(function () { ta.value = ''; pending = []; paintChips(); err.hidden = true; poll(); })
         .catch(function (e) { err.hidden = false; err.textContent = typeof e === 'string' ? e : 'الرسالة ماتبعتتش. جرّب تاني.'; })
         .then(function () { busy = false; btn.disabled = false; });
     }
@@ -183,7 +323,7 @@
     if (opts.readOnly) setReadOnly(true);
     return {
       start: function () { active = true; loaded = false; shown = []; poll(); clearInterval(timer); timer = setInterval(poll, 5000); openStream(); },
-      stop: function () { active = false; clearTimeout(fast); fast = null; clearInterval(timer); timer = null; closeStream(); if (voice) voice.stop(); },
+      stop: function () { active = false; sb = null; stopBtn.hidden = true; clearTimeout(fast); fast = null; clearInterval(timer); timer = null; closeStream(); if (voice) voice.stop(); },
       setReadOnly: setReadOnly
     };
   }
