@@ -18,6 +18,7 @@
   // Is this the phone (remote) session? The page is not served from localhost then.
   var local = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
   if (!local) {
+    var hb = $('#dock [data-tab="remote"]'); if (hb) hb.hidden = true;
     var out = dockBtn('outBtn', 'خروج', 'M5 3h8v2H7v14h6v2H5zm10 4l5 5-5 5v-4H9v-2h6z');
     out.onclick = function () { api('/api/remote/logout', {}).then(function () { location.replace('/login.html'); }); };
     var ib = dockBtn('instBtn', 'تثبيت', 'M12 3v10l3-3 1.4 1.4L12 16l-4.4-4.6L9 10l3 3zM5 18h14v3H5z'); ib.hidden = !installEvt;
@@ -25,10 +26,12 @@
     return;
   }
 
+  var sbtn = $('#dock [data-tab="remote"]'); // static dock button (index.html); the phone session has no remote window, so it is hidden there
   var sec = document.createElement('section'); sec.id = 'tab-remote'; sec.dataset.title = 'من الموبايل'; sec.hidden = true;
   sec.innerHTML = '<div class="rmt" id="rmBody">…</div>';
   $('#wins').appendChild(sec); QuadDesk.make(sec, 'remote'); QuadDesk.wins.remote.w.style.width = '400px'; QuadDesk.wins.remote.w.style.height = '600px';
-  var b = dockBtn('rmBtn', 'موبايل', GLOBE); b.onclick = function () { sec.hidden = !sec.hidden; if (!sec.hidden) paint(); };
+  if (sbtn) new MutationObserver(function () { if (!sec.hidden) paint(); }).observe(sec, { attributes: true, attributeFilter: ['hidden'] }); // desk.js toggles the window from the dock button
+  else { var b = dockBtn('rmBtn', 'موبايل', GLOBE); b.onclick = function () { sec.hidden = !sec.hidden; if (!sec.hidden) paint(); }; }
   var timer = null;
 
   function qrSvg(text) {
