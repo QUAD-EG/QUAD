@@ -232,3 +232,15 @@ section[hidden]{display:none!important}
 .pp-ok{background:#14532d;color:#bbf7d0}.pp-bad{background:#7f1d1d;color:#fecaca}
 .pp-budgets{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#cbd5e1}
 .pp-budgets li{padding:2px 8px;border-radius:8px;background:#ffffff12}
+
+/* Models tab (providers.js) */
+#tab-providers { padding: 12px; overflow: auto; }
+#tab-providers h3 { margin: 14px 0 8px; font-size: 1.05rem; }
+#tab-providers .pv-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+#tab-providers .pv-agent { min-width: 130px; font-weight: 600; }
+#tab-providers .pv-badge { padding: 2px 8px; border-radius: 10px; background: #374151; color: #e5e7eb; font-size: .85rem; }
+#tab-providers .pv-badge.on { background: #166534; }
+#tab-providers .pv-note { font-size: .8rem; color: #fbbf24; }
+#tab-providers .pv-msg { min-height: 1.4em; margin: 6px 0; }
+#tab-providers .pv-msg.err { color: #f87171; }
+#tab-providers input, #tab-providers select, #tab-providers button { font: inherit; padding: 6px 10px; border-radius: 6px; }

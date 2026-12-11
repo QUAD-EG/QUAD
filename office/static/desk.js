@@ -7,6 +7,7 @@
     mic: 'M12 3a3 3 0 013 3v5a3 3 0 01-6 0V6a3 3 0 013-3zm-6 8h2a4 4 0 008 0h2a6 6 0 01-5 5.9V20h-2v-3.1A6 6 0 016 11z',
     folder: 'M3 6h7l2 2h9v11H3z', plan: 'M5 3h14v18H5zm3 4h8v2H8zm0 4h8v2H8zm0 4h5v2H8z', tag: 'M3 12l9-9h9v9l-9 9zm14-5a1.5 1.5 0 100 3 1.5 1.5 0 000-3z',
     org: 'M10 3h4v4h-1v2h5v4h1v4h-4v-4h1v-2h-4v2h1v4h-4v-4h1v-2H7v2h1v4H4v-4h1V9h5V7h-1z', bell: 'M12 3a6 6 0 016 6v4l2 3H4l2-3V9a6 6 0 016-6zm-2 15h4a2 2 0 01-4 0z',
+    cpu: 'M8 8h8v8H8zM9 2h2v4H9zm4 0h2v4h-2zM9 18h2v4H9zm4 0h2v4h-2zM2 9h4v2H2zm0 4h4v2H2zM18 9h4v2h-4zm0 4h4v2h-4z',
     user: 'M12 4a4 4 0 110 8 4 4 0 010-8zm-8 16c0-4 4-6 8-6s8 2 8 6z'
   };
   document.querySelectorAll('#dock [data-ico]').forEach(function (b) {
@@ -19,7 +20,7 @@
   var KEY = 'quad.win.v1', saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { saved = {}; }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ } }
-  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, meeting: 1 };
+  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, meeting: 1, providers: 1 };
   var z = 10, wins = {}, n = 0;
 
   function clamp(w) {
