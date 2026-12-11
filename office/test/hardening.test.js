@@ -102,3 +102,31 @@ test('wiring: shell+guard runs keep the SAFE_SH allowlist, BAD_SH still denied, 
   const { BAD_SH } = require('../shellrules.js');
   for (const c of ['curl', 'git push', 'powershell']) assert.ok(BAD_SH.includes(`Bash(${c}:*)`), c);
 });
+
+test('UI wiring: /pricing-calc.js is served; dock has providers + remote; pricing-calc loads before pricing.js; chat has no innerHTML', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-wire-'));
+  const off = path.join(root, 'office');
+  fs.mkdirSync(path.join(off, 'static'), { recursive: true });
+  for (const f of fs.readdirSync(SRC)) if (f.endsWith('.js') || f.endsWith('.json')) fs.copyFileSync(path.join(SRC, f), path.join(off, f));
+  fs.writeFileSync(path.join(off, 'static', 'index.html'), '<!doctype html><title>stub</title>');
+  fs.mkdirSync(path.join(root, 'company')); fs.writeFileSync(path.join(root, 'company', 'pricing.json'), '{}');
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, QUAD_NO_TUNNEL: '1' } });
+  let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
+  t.after(() => child.kill());
+  for (let i = 0; i < 100 && !/Serving on/.test(log) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(log, /Serving on/);
+  const js = await get(port, '/pricing-calc.js');
+  assert.strictEqual(js.status, 200);
+  assert.match(js.headers['content-type'], /^(application|text)\/javascript/);
+  assert.strictEqual(js.headers['x-content-type-options'], 'nosniff'); assert.strictEqual(js.headers['cache-control'], 'no-store');
+  assert.match(js.body, /PricingCalc/);
+
+  const html = fs.readFileSync(path.join(SRC, 'static', 'index.html'), 'utf-8');
+  assert.match(html, /data-tab="providers"/); assert.match(html, /data-tab="remote"[^>]*data-ico="phone"/);
+  assert.ok(html.indexOf('src="pricing-calc.js"') > 0 && html.indexOf('src="pricing-calc.js"') < html.indexOf('src="pricing.js"'), 'pricing-calc.js must load before pricing.js');
+  assert.ok((html.match(/<button data-tab=/g) || []).length >= 9);
+  assert.match(fs.readFileSync(path.join(SRC, 'static', 'desk.js'), 'utf-8'), /\bphone:\s*'/);
+  assert.match(fs.readFileSync(path.join(SRC, 'static', 'office.css'), 'utf-8'), /#dock\{max-width:calc\(100vw - 24px\);overflow-x:auto/);
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(fs.readFileSync(path.join(SRC, 'static', 'chat.js'), 'utf-8')), 'chat.js must build DOM nodes only');
+});

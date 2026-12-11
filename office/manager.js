@@ -68,7 +68,11 @@ function createManager(deps) {
   const chName = (id) => 'meet-' + id;
   const tasksPath = () => path.join(DATA, 'manager-tasks.json');
   const titleOf = (id) => { const a = agentInfo().find((x) => x.id === id); return a ? a.title : id; };
-  const logLines = (ch) => chatRead(ch).slice(-30).map((m) => `${m.from}: ${String(m.text || '').slice(0, 1500)}`).join('\n');
+  const logLines = (ch) => {
+    const msgs = chatRead(ch).slice(-30);
+    let lastAtt = -1; msgs.forEach((m, i) => { if (m.from === 'owner' && Array.isArray(m.attachments) && m.attachments.length) lastAtt = i; });
+    return msgs.map((m, i) => `${m.from}: ${String(m.text || '').slice(0, 1500)}${i === lastAtt && deps.attachText ? '\n' + deps.attachText(ch, m) : ''}`).join('\n');
+  };
 
   function writeAtomic(file, data) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -394,12 +398,18 @@ function createManager(deps) {
   }
 
   // Any chat: the responder (manager, team, an employee) can run the same whitelisted actions for the owner.
-  async function replyManager(ch, who, model) {
+  async function replyManager(ch, who, model, io = {}) {
     const ctx = ctxLine();
     const persona = who && who.id !== 'orchestrator' ? who : null;
     const prompt = managerPrompt(agentIds(), ctx, ch, persona);
-    const r = await runOnce(prompt, { tools: WEB_TOOLS, timeoutMs: 150000, maxTurns: 10, model: model === 'haiku' ? 'haiku' : 'sonnet', role: persona ? persona.id : 'manager', secret: !persona || persona.id === 'finance' }); // only the manager and finance may read the secret price file
-    if (!r.ok) return r.err;
+    const r = await runOnce(prompt, { tools: WEB_TOOLS, timeoutMs: 150000, maxTurns: 10, model: model === 'haiku' ? 'haiku' : 'sonnet', role: persona ? persona.id : 'manager', secret: !persona || persona.id === 'finance', onDelta: io.onDelta || null, signal: io.signal || null }); // only the manager and finance may read the secret price file
+    if (!r.ok) return r.stopped ? null : r.err;
+    if (r.stopped) { // the owner pressed stop: keep what was written, never run actions from a half answer
+      const cut = r.text.search(/`{2,3}(a(c(t(i(o(n(s)?)?)?)?)?)?)?\s*$|```actions/);
+      const part = (cut >= 0 ? r.text.slice(0, cut) : r.text).trim();
+      if (part) chatAppend(ch, persona ? persona.id : 'orchestrator', part);
+      return null;
+    }
     const { body, actions, bad } = splitActions(r.text);
     chatAppend(ch, persona ? persona.id : 'orchestrator', body || 'تمام.');
     if (bad) chatAppend(ch, 'system', '✖ الأوامر اللي ماتقريتش صح، قول الطلب تاني');

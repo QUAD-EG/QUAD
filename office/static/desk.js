@@ -8,7 +8,8 @@
     folder: 'M3 6h7l2 2h9v11H3z', plan: 'M5 3h14v18H5zm3 4h8v2H8zm0 4h8v2H8zm0 4h5v2H8z', tag: 'M3 12l9-9h9v9l-9 9zm14-5a1.5 1.5 0 100 3 1.5 1.5 0 000-3z',
     org: 'M10 3h4v4h-1v2h5v4h1v4h-4v-4h1v-2h-4v2h1v4h-4v-4h1v-2H7v2h1v4H4v-4h1V9h5V7h-1z', bell: 'M12 3a6 6 0 016 6v4l2 3H4l2-3V9a6 6 0 016-6zm-2 15h4a2 2 0 01-4 0z',
     cpu: 'M8 8h8v8H8zM9 2h2v4H9zm4 0h2v4h-2zM9 18h2v4H9zm4 0h2v4h-2zM2 9h4v2H2zm0 4h4v2H2zM18 9h4v2h-4zm0 4h4v2h-4z',
-    user: 'M12 4a4 4 0 110 8 4 4 0 010-8zm-8 16c0-4 4-6 8-6s8 2 8 6z'
+    user: 'M12 4a4 4 0 110 8 4 4 0 010-8zm-8 16c0-4 4-6 8-6s8 2 8 6z',
+    phone: 'M8 2h8a2 2 0 012 2v16a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2zm0 3v12h8V5zm4 14.200a1 1 0 100 2 1 1 0 000-2z'
   };
   document.querySelectorAll('#dock [data-ico]').forEach(function (b) {
     b.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICO[b.dataset.ico] + '"/></svg>');

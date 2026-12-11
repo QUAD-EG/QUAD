@@ -107,17 +107,37 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   }
 
   // One chat completion. The key never appears in the result: errors are redacted.
-  function post(apiKey, payload, timeoutMs) {
+  function post(apiKey, payload, timeoutMs, { onDelta = null, signal = null } = {}) {
     return new Promise((resolve) => {
       let done = false; let hard = null; let req = null;
       const redact = (s) => String(s == null ? '' : s).split(apiKey).join('***').slice(0, 300);
       const finish = (v) => { if (!done) { done = true; clearTimeout(hard); resolve(v); } };
+      let acc = ''; // streamed text so far (a stop returns it as the partial answer)
+      const stop = () => { finish({ ok: true, stopped: true, text: acc }); try { req && req.destroy(); } catch (_) { /* gone */ } };
+      if (signal) { if (signal.aborted) return resolve({ ok: true, stopped: true, text: '' }); signal.addEventListener('abort', stop, { once: true }); }
       try {
         const body = Buffer.from(JSON.stringify(payload));
         req = transport.request(target, {
           method: 'POST', timeout: timeoutMs,
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Content-Length': body.length, Authorization: 'Bearer ' + apiKey },
+          headers: { 'Content-Type': 'application/json', Accept: onDelta ? 'text/event-stream' : 'application/json', 'Content-Length': body.length, Authorization: 'Bearer ' + apiKey },
         }, (res) => {
+          if (onDelta && res.statusCode >= 200 && res.statusCode < 300) { // SSE: "data: {json}" lines until "data: [DONE]"
+            let buf = '', usage = null; res.setEncoding('utf8');
+            const lineIn = (l) => {
+              l = l.trim(); if (!l.startsWith('data:')) return;
+              const d = l.slice(5).trim();
+              if (d === '[DONE]') return finish({ ok: true, status: res.statusCode, text: acc, tokens: usage });
+              let j; try { j = JSON.parse(d); } catch (_) { return; }
+              if (j && j.usage && Number.isFinite(j.usage.total_tokens)) usage = j.usage.total_tokens;
+              const dl = j && Array.isArray(j.choices) && j.choices[0] && j.choices[0].delta;
+              const t = dl && typeof dl.content === 'string' ? dl.content : '';
+              if (t) { acc += t; if (acc.length > MAX_BODY) { finish({ ok: false, err: 'Response too large' }); req.destroy(); return; } try { onDelta({ type: 'delta', text: t }); } catch (_) { /* listener error */ } }
+            };
+            res.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); lineIn(l); } if (buf.length > MAX_BODY) { finish({ ok: false, err: 'Response too large' }); req.destroy(); } });
+            res.on('error', (e) => finish({ ok: false, err: redact(e.message) }));
+            res.on('end', () => { if (buf) lineIn(buf); finish(acc ? { ok: true, status: res.statusCode, text: acc, tokens: usage } : { ok: false, status: res.statusCode, err: 'Empty response' }); });
+            return;
+          }
           const chunks = []; let size = 0;
           res.on('data', (c) => {
             size += c.length;
@@ -147,7 +167,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
     });
   }
 
-  async function callNvidia({ model, system, prompt, timeoutMs = 60000, maxTokens = 4096 } = {}) {
+  async function callNvidia({ model, system, prompt, timeoutMs = 60000, maxTokens = 4096, onDelta = null, signal = null } = {}) {
     const key = readKey();
     if (!key) return { ok: false, err: 'NVIDIA API key is missing (add it in the Models tab)' };
     if (typeof model !== 'string' || !MODEL_RE.test(model)) return { ok: false, err: 'Invalid model' };
@@ -155,7 +175,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
     const messages = [];
     if (system) messages.push({ role: 'system', content: String(system) });
     messages.push({ role: 'user', content: prompt });
-    return post(key, { model, messages, max_tokens: maxTokens, temperature: 0.2, stream: false }, timeoutMs);
+    return post(key, { model, messages, max_tokens: maxTokens, temperature: 0.2, stream: Boolean(onDelta) }, timeoutMs, { onDelta, signal });
   }
 
   async function testNvidia({ apiKey, model } = {}) {
