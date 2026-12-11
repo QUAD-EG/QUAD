@@ -5,6 +5,7 @@ const https = require('https');
 const { URL } = require('url');
 
 const DEFAULT_URL = 'http://127.0.0.1:3100';
+const AGENT_RE = /^[a-z][a-z0-9-]{1,30}$/;
 const MAX_BODY = 2 * 1024 * 1024;
 const DEFAULT_ENDPOINTS = {
   health: '/api/health',
@@ -42,6 +43,7 @@ function createBridge(opts = {}) {
       let req;
       try {
         const u = new URL(base.pathname.replace(/\/$/, '') + reqPath, base.origin);
+        if (u.origin !== base.origin) return finish({ ok: false, status: 0, error: 'Off-origin endpoint' });
         const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
         const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
         if (payload) headers['Content-Length'] = payload.length;
@@ -57,7 +59,7 @@ function createBridge(opts = {}) {
             const status = res.statusCode || 0;
             let data;
             const txt = Buffer.concat(chunks).toString('utf8');
-            if (!txt.trim() && status >= 200 && status < 300) return finish({ ok: true, status, data: null });
+            if (!txt.trim()) return finish(status >= 200 && status < 300 ? { ok: true, status, data: null } : { ok: false, status, error: 'HTTP ' + status });
             try { data = JSON.parse(txt); }
             catch (_) { return finish({ ok: false, status, error: 'Non-JSON response' }); }
             if (status >= 200 && status < 300) finish({ ok: true, status, data });
@@ -82,7 +84,7 @@ function createBridge(opts = {}) {
   async function submitTask(args) {
     const { projectId, agent, title, prompt, cwd, model } = args || {};
     if (typeof projectId !== 'string' || !/^P-\d+$/.test(projectId)) return { ok: false, error: 'Invalid projectId' };
-    if (typeof agent !== 'string' || !/^[a-z][a-z0-9-]{1,30}$/.test(agent)) return { ok: false, error: 'Invalid agent' };
+    if (typeof agent !== 'string' || !AGENT_RE.test(agent)) return { ok: false, error: 'Invalid agent' };
     if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, error: 'prompt is required' };
     const r = await request('POST', endpoints.tasks, {
       projectId, agent, title: String(title || agent).slice(0, 200), prompt, cwd,
@@ -99,9 +101,9 @@ function createBridge(opts = {}) {
     if (!r.ok) return { ok: false, error: r.error };
     const d = r.data;
     const list = Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : []);
-    const byAgent = {}; const byTask = {};
+    const byAgent = Object.create(null); const byTask = Object.create(null);
     for (const t of list) {
-      if (!t || typeof t.agent !== 'string') continue;
+      if (!t || typeof t.agent !== 'string' || !AGENT_RE.test(t.agent)) continue;
       if (t.id || t.taskId) byTask[t.id || t.taskId] = { taskId: t.id || t.taskId, status: mapStatus(t.status), updatedAt: t.updatedAt || null, error: t.error || null };
       byAgent[t.agent] = { taskId: t.id || t.taskId, status: mapStatus(t.status), updatedAt: t.updatedAt || null, error: t.error || null };
     }
@@ -111,7 +113,8 @@ function createBridge(opts = {}) {
   async function approveGate(taskId, decision, note = '') {
     if (typeof taskId !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(taskId)) return { ok: false, error: 'Invalid taskId' };
     if (!['approve', 'edit', 'reject'].includes(decision)) return { ok: false, error: 'Invalid decision' };
-    const r = await request('POST', endpoints.approve.replace(':id', encodeURIComponent(taskId)), { decision, note: String(note).slice(0, 1000) });
+    const cleanNote = note == null ? '' : String(note).slice(0, 1000);
+    const r = await request('POST', endpoints.approve.replace(':id', encodeURIComponent(taskId)), { decision, note: cleanNote });
     return r.ok ? { ok: true, data: r.data } : { ok: false, error: r.error };
   }
 

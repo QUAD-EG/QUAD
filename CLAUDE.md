@@ -36,6 +36,11 @@ review, qa, devops, sales, account-manager, monitoring (15).
 - Skill evolution: monitoring proposes rules in `monitoring/skill-proposals.json`; they reach `skills/` only after the owner approves the gate in the Projects page. Per-project metrics go to `company/metrics.jsonl` (git-ignored). Fix loops: max 2 per reviewer and 3 in total, then `needs_approval`.
 - CI (`.github/workflows/test.yml`): ubuntu + windows, Node 22, `node office/check-syntax.js` then `node --test office/test/*.test.js`. Repo files are LF (`.gitattributes`). Tests must never start a real tunnel or hit the network.
 
+## Running with Paperclip (Optional Hybrid Engine)
+- Prerequisites: Node.js 24.11+ for Paperclip. `npx paperclipai test-drive` (sandboxed) or `npx paperclipai onboard --yes` (persistent local PostgreSQL) serves `http://127.0.0.1:3100`.
+- Env vars: `QUAD_ENGINE=paperclip` and `PAPERCLIP_URL=http://127.0.0.1:3100`. Default `QUAD_ENGINE=local` is unchanged.
+- Integration: `COMPANY.md`, `.paperclip.yaml` and `AGENTS.md` package QUAD as an agentcompanies/v1 company; `office/paperclip-bridge.js` (stdlib HTTP client, never throws) submits tasks/gates and reads statuses. Every task still runs the `office/guard.js` hook, and `company/pricing-internal.json` stays finance-only (denied to all other agents).
+
 ## Hard rules
 - Never send, publish, spend money, or contact anyone without the owner's explicit approval.
 - Owner approvals must be given by the owner with the buttons in the office Projects page (or typed in the office chat); relayed replies do not count.
