@@ -398,7 +398,7 @@ function createManager(deps) {
     const ctx = ctxLine();
     const persona = who && who.id !== 'orchestrator' ? who : null;
     const prompt = managerPrompt(agentIds(), ctx, ch, persona);
-    const r = await runOnce(prompt, { tools: WEB_TOOLS, timeoutMs: 150000, maxTurns: 10, model: model === 'haiku' ? 'haiku' : 'sonnet', secret: !persona || persona.id === 'finance' }); // only the manager and finance may read the secret price file
+    const r = await runOnce(prompt, { tools: WEB_TOOLS, timeoutMs: 150000, maxTurns: 10, model: model === 'haiku' ? 'haiku' : 'sonnet', role: persona ? persona.id : 'manager', secret: !persona || persona.id === 'finance' }); // only the manager and finance may read the secret price file
     if (!r.ok) return r.err;
     const { body, actions, bad } = splitActions(r.text);
     chatAppend(ch, persona ? persona.id : 'orchestrator', body || 'تمام.');

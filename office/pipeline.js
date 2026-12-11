@@ -61,6 +61,7 @@ const SHELL_NOTE = 'SHELL: you have a Bash shell (not PowerShell) with the proje
 function createPipeline(d) {
   const { PROJECTS, iso, runAgent, agentBody, say, chatAppend, chatRead, forbidden, pricingFile } = d;
   const agentModel = d.agentModel || (() => 'haiku');
+  const agentRoute = d.agentRoute || ((role) => ({ provider: 'claude', model: agentModel(role) }));
   // Engine switch: 'local' (default, unchanged) or 'paperclip' (tasks go through office/paperclip-bridge.js).
   const ENGINE = (d.engine || process.env.QUAD_ENGINE) === 'paperclip' ? 'paperclip' : 'local';
   let bridge = d.bridge || null;
@@ -144,7 +145,7 @@ function createPipeline(d) {
   async function runViaPaperclip(id, st, stageFile, prompt, pd, timeoutMs) {
     const h = await bridge.health();
     if (!h.ok) return { ok: false, err: 'Paperclip server unreachable at ' + h.url, tokens: null };
-    const sub = await bridge.submitTask({ projectId: id, agent: st.agent, title: st.name || st.agent, prompt, cwd: pd, model: agentModel(st.agent) });
+    const sub = await bridge.submitTask({ projectId: id, agent: st.agent, title: st.name || st.agent, prompt, cwd: pd, model: agentRoute(st.agent).model, provider: agentRoute(st.agent).provider });
     if (!sub.ok) return { ok: false, err: 'Paperclip submit failed: ' + one(sub.error), tokens: null };
     const taskId = sub.taskId;
     const mark = (status, extra) => {
@@ -195,7 +196,7 @@ function createPipeline(d) {
     let r;
     try { r = ENGINE === 'paperclip'
       ? await runViaPaperclip(id, st, stageFile, `${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, pd, 1200000)
-      : await runAgent(`${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, { cwd: pd, timeoutMs: 1200000, maxTurns: 60, shell: SHELL_AGENTS.includes(st.agent), model: agentModel(st.agent), guard: guardFor(st.agent, pd), secret: st.agent === 'finance' }); } finally { if (st.agent === 'finance') { try { fs.unlinkSync(innCopy); } catch { /* gone */ } } }
+      : await runAgent(`${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, { cwd: pd, timeoutMs: 1200000, maxTurns: 60, shell: SHELL_AGENTS.includes(st.agent), model: agentModel(st.agent), role: st.agent, guard: guardFor(st.agent, pd), secret: st.agent === 'finance' }); } finally { if (st.agent === 'finance') { try { fs.unlinkSync(innCopy); } catch { /* gone */ } } }
     const sj = rj(stageFile);
     const tokens = r && Number.isFinite(r.tokens) ? r.tokens : null;
     if (!sj || sj.placeholder || !['done', 'failed', 'needs_approval'].includes(sj.status)) {

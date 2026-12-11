@@ -22,6 +22,7 @@
   <button data-tab="plans" data-ico="plan" aria-label="الخطط"><span>الخطط</span></button>
   <button data-tab="pricing" data-ico="tag" aria-label="الأسعار"><span>الأسعار</span></button>
   <button data-tab="org" data-ico="org" aria-label="الهيكل"><span>الهيكل</span></button>
+  <button data-tab="providers" data-ico="cpu" aria-label="النماذج"><span>النماذج</span></button>
   <button id="waitBtn" data-ico="bell" aria-label="في انتظارك"><span>انتظارك</span><b id="waitCount" class="cnt">…</b></button>
   <button id="authBtn" data-ico="user" aria-label="حساب Claude"><span>Claude</span><b id="authDot" class="dot"></b></button>
 </nav>
@@ -92,6 +93,7 @@
     </div>
   </section>
   <section id="tab-plans" role="tabpanel" data-title="الخطط" aria-label="الخطط والمدير" hidden></section>
+  <section id="tab-providers" role="tabpanel" data-title="النماذج" aria-label="النماذج ومفتاح NVIDIA" hidden></section>
   <section id="tab-org" role="tabpanel" data-title="الهيكل التنظيمي" aria-label="الهيكل التنظيمي" hidden></section>
   <section id="tab-chat" role="tabpanel" data-title="شات الفريق" aria-label="شات الفريق" hidden>
     <div id="teamChat" class="chat"></div>
@@ -138,6 +140,7 @@
 <script src="voice.js"></script>
 <script src="chat.js"></script>
 <script src="org.js"></script>
+<script src="providers.js"></script>
 <script src="meeting.js"></script>
 <script src="desk.js"></script>
 <script src="remote.js"></script>

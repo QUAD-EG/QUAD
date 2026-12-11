@@ -114,14 +114,14 @@ function createBridge(opts = {}) {
   }
 
   async function submitTask(args) {
-    const { projectId, agent, title, prompt, cwd, model } = args || {};
+    const { projectId, agent, title, prompt, cwd, model, provider } = args || {};
     if (typeof projectId !== 'string' || !/^P-\d+$/.test(projectId)) return { ok: false, error: 'Invalid projectId' };
     if (typeof agent !== 'string' || !AGENT_RE.test(agent)) return { ok: false, error: 'Invalid agent' };
     if (typeof prompt !== 'string' || !prompt.trim()) return { ok: false, error: 'prompt is required' };
     const c = await company(); if (!c.ok) return { ok: false, error: c.error };
     const p = await ensureProject(c.id, projectId); if (!p.ok) return { ok: false, error: p.error };
     // The agent role travels in the title prefix "[agent] title" (Paperclip agents are separate entities).
-    const meta = '\n\n---\nquad: agent=' + agent + '; cwd=' + String(cwd || '') + '; model=' + String(model || '') + '; guardHook=office/guard.js';
+    const meta = '\n\n---\nquad: agent=' + agent + '; cwd=' + String(cwd || '') + '; provider=' + (provider === 'nvidia' ? 'nvidia' : 'claude') + '; model=' + String(model || '') + '; guardHook=office/guard.js';
     const r = await request('POST', cpath(endpoints.issues, c.id), {
       projectId: p.id, title: ('[' + agent + '] ' + String(title || agent)).slice(0, 200), description: prompt + meta,
     });
