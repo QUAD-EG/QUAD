@@ -516,10 +516,15 @@ const manager = require('./manager.js').createManager({
   chatRead, chatAppend, say, projectList: () => projects(),
 });
 
+// Paperclip bridge (read-only status endpoint; the pipeline only uses it when QUAD_ENGINE=paperclip).
+let paperclipBridge = null; let paperclipBridgeErr = null;
+try { paperclipBridge = require('./paperclip-bridge.js').createBridge(); } catch (e) { paperclipBridgeErr = e.message; }
+const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' : 'local');
+
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
-  pricingFile: PRICING, agentModel,
+  pricingFile: PRICING, agentModel, bridge: paperclipBridge,
   runAgent: (prompt, o) => runOnce(prompt, Object.assign({}, o, { write: true, json: true })),
 });
 
@@ -743,6 +748,12 @@ function handle(req, res) {
     if (urlPath === '/api/waiting') {
       const mine = pipeline.waitingItems(), owned = new Set(mine.map((w) => w.project));
       return send(res, 200, waiting(query.split('&').includes('scope=all')).filter((w) => !owned.has(w.project)).concat(mine));
+    }
+    if (urlPath === '/api/paperclip/status') {
+      // local mode never contacts Paperclip: the pill only needs the engine name
+      if (engineName() !== 'paperclip') return send(res, 200, { engine: 'local', health: { ok: false, local: true }, budgets: { ok: false, agents: [] } });
+      if (!paperclipBridge) return send(res, 200, { engine: 'paperclip', health: { ok: false, error: paperclipBridgeErr }, budgets: { ok: false, agents: [] } });
+      return paperclipBridge.health().then(async (health) => send(res, 200, { engine: 'paperclip', health, budgets: health.ok ? await paperclipBridge.getBudgets() : { ok: false, agents: [] } }));
     }
     if (urlPath === '/api/self-improve') return send(res, 200, selfImprove.list());
     if (urlPath === '/api/selftest') return send(res, 200, selfTest.status());
