@@ -176,7 +176,7 @@ function createSelfTest(d) {
           fs.writeFileSync(path.join(pdir, 'input', 'request.txt'), 'Self-test sample request: one static page that shows the company name QUAD. No payments, no accounts.');
           fs.writeFileSync(path.join(pdir, 'status.json'), JSON.stringify({ project_id: 'P-001', created_at: iso(), mode: 'live', current_stage: null, state: 'queued', stages: [], pending_approval: null }, null, 2) + '\n');
           fs.writeFileSync(path.join(pdir, 'log.md'), '');
-          pipe = createPipeline({ PROJECTS: path.join(proot, 'projects'), iso, agentBody, say: () => {}, chatAppend: () => {}, chatRead: () => [], forbidden, pricingFile: priceFile, agentModel,
+          pipe = createPipeline({ PROJECTS: path.join(proot, 'projects'), iso, agentBody, say: () => {}, chatAppend: () => {}, chatRead: () => [], forbidden, pricingFile: priceFile, agentModel, engine: 'local',
             runAgent: (p, o) => runOnce(p, Object.assign({}, o, { write: true, json: true })) });
           const st = pipe.start('P-001');
           if (!st.ok) set(s, 'fail', st.err);

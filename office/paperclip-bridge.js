@@ -99,12 +99,13 @@ function createBridge(opts = {}) {
     if (!r.ok) return { ok: false, error: r.error };
     const d = r.data;
     const list = Array.isArray(d) ? d : (d && Array.isArray(d.tasks) ? d.tasks : []);
-    const byAgent = {};
+    const byAgent = {}; const byTask = {};
     for (const t of list) {
       if (!t || typeof t.agent !== 'string') continue;
+      if (t.id || t.taskId) byTask[t.id || t.taskId] = { taskId: t.id || t.taskId, status: mapStatus(t.status), updatedAt: t.updatedAt || null, error: t.error || null };
       byAgent[t.agent] = { taskId: t.id || t.taskId, status: mapStatus(t.status), updatedAt: t.updatedAt || null, error: t.error || null };
     }
-    return { ok: true, byAgent };
+    return { ok: true, byAgent, byTask };
   }
 
   async function approveGate(taskId, decision, note = '') {

@@ -61,6 +61,11 @@ const SHELL_NOTE = 'SHELL: you have a Bash shell (not PowerShell) with the proje
 function createPipeline(d) {
   const { PROJECTS, iso, runAgent, agentBody, say, chatAppend, chatRead, forbidden, pricingFile } = d;
   const agentModel = d.agentModel || (() => 'haiku');
+  // Engine switch: 'local' (default, unchanged) or 'paperclip' (tasks go through office/paperclip-bridge.js).
+  const ENGINE = (d.engine || process.env.QUAD_ENGINE) === 'paperclip' ? 'paperclip' : 'local';
+  let bridge = d.bridge || null;
+  if (ENGINE === 'paperclip' && !bridge) { try { bridge = require('./paperclip-bridge').createBridge(); } catch { bridge = { health: async () => ({ ok: false, url: 'invalid PAPERCLIP_URL' }) }; } }
+  const POLL_MS = d.paperclipPollMs || 2000;
   const ROOT = path.dirname(PROJECTS);
   // read: this project + skills; write: only the employee's own folders; the unredacted price list only for finance
   const guardFor = (agent, pd, write) => ({ read: [pd, path.join(ROOT, 'skills')], write: (write || WRITE_DIRS[agent] || [agent]).map((x) => path.join(pd, x)), deny: agent === 'finance' ? [] : [path.join(pd, 'input', 'pricing.json'), path.join(pd, 'input', 'pricing-internal.json'), path.join(pd, 'finance', 'owner-margin.json'), path.join(ROOT, 'company', 'pricing.json'), path.join(ROOT, 'company', 'pricing-internal.json')] });
@@ -134,6 +139,34 @@ function createPipeline(d) {
   }
   const row = (s, name) => s.stages.find((r) => r.name === name);
 
+  // Paperclip engine: submit the stage as a task, record taskId in stage.json, poll until it settles.
+  // Only touches stage.json while it is still the placeholder, so the employee's own file is never overwritten.
+  async function runViaPaperclip(id, st, stageFile, prompt, pd, timeoutMs) {
+    const h = await bridge.health();
+    if (!h.ok) return { ok: false, err: 'Paperclip server unreachable at ' + h.url, tokens: null };
+    const sub = await bridge.submitTask({ projectId: id, agent: st.agent, title: st.name || st.agent, prompt, cwd: pd, model: agentModel(st.agent) });
+    if (!sub.ok) return { ok: false, err: 'Paperclip submit failed: ' + one(sub.error), tokens: null };
+    const taskId = sub.taskId;
+    const mark = (status, extra) => {
+      const cur = rj(stageFile);
+      if (cur && !cur.placeholder) { if (cur.taskId !== taskId) { try { wj(stageFile, Object.assign({}, cur, { taskId })); } catch { /* best effort */ } } return; }
+      wj(stageFile, Object.assign({ agent: st.agent, status, placeholder: status === 'running', summary_ar: status === 'running' ? 'شغّال دلوقتي' : status === 'needs_approval' ? 'مستني موافقتك' : one(extra && extra.error), started_at: (cur && cur.started_at) || iso(), taskId }, status === 'running' ? {} : { finished_at: iso() }));
+    };
+    mark('running');
+    const end = Date.now() + timeoutMs; let last = 'running';
+    while (Date.now() < end) {
+      await new Promise((res) => setTimeout(res, POLL_MS));
+      const f = await bridge.fetchStatuses(id);
+      const t = f.ok ? (f.byTask || {})[taskId] : null;
+      if (!t || t.status === last || t.status === 'idle') continue;
+      last = t.status;
+      if (t.status === 'running') { mark('running'); continue; }
+      mark(t.status, t);
+      return t.status === 'failed' ? { ok: false, err: one(t.error || 'Paperclip task failed'), tokens: null } : { ok: true, tokens: null };
+    }
+    return { ok: false, err: 'Paperclip task timed out', tokens: null };
+  }
+
   // One employee run. A placeholder stage.json (status running) shows the desk as busy in the 3D office;
   // the employee replaces it. If it is still the placeholder afterwards, the stage failed.
   async function runStage(id, st, note) {
@@ -160,7 +193,9 @@ function createPipeline(d) {
     if (st.agent === 'finance') { try { fs.copyFileSync(path.join(path.dirname(pricingFile), 'pricing-internal.json'), innCopy); } catch { /* optional */ } }
     else { try { fs.unlinkSync(innCopy); } catch { /* none */ } }
     let r;
-    try { r = await runAgent(`${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, { cwd: pd, timeoutMs: 1200000, maxTurns: 60, shell: SHELL_AGENTS.includes(st.agent), model: agentModel(st.agent), guard: guardFor(st.agent, pd), secret: st.agent === 'finance' }); } finally { if (st.agent === 'finance') { try { fs.unlinkSync(innCopy); } catch { /* gone */ } } }
+    try { r = ENGINE === 'paperclip'
+      ? await runViaPaperclip(id, st, stageFile, `${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, pd, 1200000)
+      : await runAgent(`${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, { cwd: pd, timeoutMs: 1200000, maxTurns: 60, shell: SHELL_AGENTS.includes(st.agent), model: agentModel(st.agent), guard: guardFor(st.agent, pd), secret: st.agent === 'finance' }); } finally { if (st.agent === 'finance') { try { fs.unlinkSync(innCopy); } catch { /* gone */ } } }
     const sj = rj(stageFile);
     const tokens = r && Number.isFinite(r.tokens) ? r.tokens : null;
     if (!sj || sj.placeholder || !['done', 'failed', 'needs_approval'].includes(sj.status)) {
@@ -342,6 +377,13 @@ function createPipeline(d) {
     const names = [pa.stage].concat(Array.isArray(pa.also) ? pa.also : []).filter((n) => byName(n));
     const note = typeof text === 'string' ? text.trim().slice(0, 1000) : '';
     const rec = { stage: names.join('+'), action, note: note || null, by: 'owner', via: via || 'office', at: iso() };
+    if (ENGINE === 'paperclip' && bridge && ['approve', 'edit', 'reject'].includes(action)) {
+      // forward the owner's decision to Paperclip for the pending stage task (best effort, never blocks the office)
+      for (const n of names) {
+        const ag = (byName(n) || {}).agent; const sj0 = ag && rj(path.join(dir(id), ag, 'stage.json'));
+        if (sj0 && typeof sj0.taskId === 'string') Promise.resolve(bridge.approveGate(sj0.taskId, action, note)).catch(() => {});
+      }
+    }
     if (pa.kind === 'skills' && (action === 'approve' || action === 'reject')) {
       // skill-rule updates: the owner decides; reject only discards them, the project still finishes
       let n = 0;
