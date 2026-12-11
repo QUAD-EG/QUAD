@@ -39,55 +39,82 @@ test('health ok and closed port', async () => {
   assert.equal(h2.ok, false); assert.ok(h2.error);
 });
 
-test('submitTask validation and payload', async () => {
-  const m = await mock(() => ({ json: { id: 't1', status: 'queued' } }));
-  const b = createBridge({ baseUrl: m.url });
+const CID = '11111111-1111-1111-1111-111111111111', PID = '22222222-2222-2222-2222-222222222222';
+function realMock(issues = [], approvals = []) {
+  return mock((rec) => {
+    const u = rec.url;
+    if (u === '/api/companies') return { json: [{ id: CID }] };
+    if (u === '/api/companies/' + CID + '/projects') return { json: rec.method === 'POST' ? { id: PID, name: rec.body.name } : [] };
+    if (rec.method === 'POST' && u === '/api/companies/' + CID + '/issues') return { status: 201, json: { id: 'iss1', status: 'backlog' } };
+    if (u.startsWith('/api/companies/' + CID + '/issues')) return { json: issues };
+    if (u === '/api/issues/t1/approvals') return { json: approvals };
+    if (/^\/api\/approvals\/AP1\//.test(u)) return { json: { id: 'AP1', status: 'done' } };
+    if (u === '/api/companies/' + CID + '/budgets/overview') return { json: { policies: [{ agent: 'a' }] } };
+    return { status: 404, json: { error: 'nf' } };
+  });
+}
+
+test('submitTask validation, company discovery, project create, token and payload', async () => {
+  const m = await realMock();
+  const b = createBridge({ baseUrl: m.url, token: 'tok' });
   assert.equal((await b.submitTask({ projectId: '../evil', agent: 'backend', prompt: 'x' })).ok, false);
   assert.equal((await b.submitTask({ projectId: 'P-001', agent: 'Bad Agent', prompt: 'x' })).ok, false);
   assert.equal((await b.submitTask({ projectId: 'P-001', agent: 'backend', prompt: '  ' })).ok, false);
   assert.equal(m.seen.length, 0);
   const r = await b.submitTask({ projectId: 'P-001', agent: 'backend', prompt: 'do it', cwd: '/w' });
-  assert.deepEqual([r.ok, r.taskId, r.status], [true, 't1', 'idle']);
-  assert.deepEqual(m.seen[0].body, { projectId: 'P-001', agent: 'backend', title: 'backend', prompt: 'do it', cwd: '/w', model: null, guardHook: 'office/guard.js' });
-  assert.equal(m.seen[0].method, 'POST'); assert.equal(m.seen[0].url, '/api/tasks');
+  assert.deepEqual([r.ok, r.taskId, r.status], [true, 'iss1', 'idle']);
+  const post = m.seen.find((x) => x.method === 'POST' && x.url.endsWith('/issues'));
+  assert.equal(post.body.projectId, PID); assert.equal(post.body.title, '[backend] backend');
+  assert.ok(post.body.description.startsWith('do it') && post.body.description.includes('guardHook=office/guard.js'));
+  assert.ok(m.seen.some((x) => x.method === 'POST' && x.url.endsWith('/projects') && x.body.name === 'P-001'));
+  m.srv.close();
+});
+
+test('401 without token gives actionable error', async () => {
+  const m = await mock(() => ({ status: 401, json: { error: 'Unauthorized' } }));
+  const r = await createBridge({ baseUrl: m.url }).submitTask({ projectId: 'P-001', agent: 'backend', prompt: 'x' });
+  assert.equal(r.ok, false); assert.match(r.error, /PAPERCLIP_TOKEN/);
   m.srv.close();
 });
 
 test('fetchStatuses maps all groups', async () => {
-  const tasks = [['aa', 'todo'], ['bb', 'running'], ['cc', 'done'], ['dd', 'blocked'], ['ee', 'failed']].map(([agent, status], i) => ({ agent, status, id: 'x' + i, updatedAt: 'u', error: status === 'failed' ? 'boom' : undefined }));
-  const m = await mock(() => ({ json: { tasks } }));
+  const issues = [['aa', 'backlog'], ['bb', 'in_progress'], ['cc', 'done'], ['dd', 'in_review'], ['ee', 'failed']].map(([a, s], i) => ({ id: 'x' + i, projectId: PID, title: '[' + a + '] t', status: s, updatedAt: 'u', error: s === 'failed' ? 'boom' : undefined }));
+  issues.push({ id: 'other', projectId: 'zzz', title: '[ff] t', status: 'done' });
+  const m = await realMock(issues);
   const b = createBridge({ baseUrl: m.url });
   assert.equal((await b.fetchStatuses('bad')).ok, false);
   const r = await b.fetchStatuses('P-002');
-  assert.equal(m.seen[0].url, '/api/projects/P-002/tasks');
   assert.deepEqual(Object.fromEntries(Object.entries(r.byAgent).map(([k, v]) => [k, v.status])),
     { aa: 'idle', bb: 'running', cc: 'done', dd: 'needs_approval', ee: 'failed' });
   assert.equal(r.byAgent.ee.error, 'boom'); assert.equal(r.byAgent.aa.taskId, 'x0');
   m.srv.close();
 });
 
-test('approveGate', async () => {
-  const m = await mock(() => ({ json: { ok: 1 } }));
+test('approveGate maps decisions to real approval actions', async () => {
+  const m = await realMock([], [{ id: 'AP1', status: 'pending' }]);
   const b = createBridge({ baseUrl: m.url });
   assert.equal((await b.approveGate('t1', 'delete')).ok, false);
   assert.equal((await b.approveGate('../x', 'approve')).ok, false);
-  const r = await b.approveGate('t1', 'edit', 'n'.repeat(5000));
-  assert.equal(r.ok, true);
-  assert.equal(m.seen[0].body.note.length, 1000); assert.equal(m.seen[0].body.decision, 'edit');
-  assert.equal(m.seen[0].url, '/api/tasks/t1/approval');
+  assert.equal((await b.approveGate('t1', 'edit', 'n'.repeat(5000))).ok, true);
+  const e = m.seen.find((x) => x.url === '/api/approvals/AP1/request-revision');
+  assert.equal(e.body.decisionNote.length, 1000);
+  await b.approveGate('t1', 'approve', null); await b.approveGate('t1', 'reject', 'no');
+  assert.equal(m.seen.find((x) => x.url === '/api/approvals/AP1/approve').body.decisionNote, '');
+  assert.ok(m.seen.some((x) => x.url === '/api/approvals/AP1/reject'));
   m.srv.close();
+  const m2 = await realMock([], []);
+  const r = await createBridge({ baseUrl: m2.url }).approveGate('t1', 'approve');
+  assert.equal(r.ok, false); assert.match(r.error, /No pending/);
+  m2.srv.close();
 });
 
-test('getBudgets ok, 500 and non-JSON', async () => {
-  let mode = 0;
-  const m = await mock(() => (mode === 0 ? { json: { agents: [{ agent: 'a' }] } } : { status: 500, json: { error: 'down' } }));
-  const b = createBridge({ baseUrl: m.url });
-  assert.deepEqual(await b.getBudgets(), { ok: true, agents: [{ agent: 'a' }] });
-  mode = 1;
-  const r = await b.getBudgets(); assert.equal(r.ok, false); assert.equal(r.error, 'down');
+test('getBudgets reads budgets overview; failures are reported', async () => {
+  const m = await realMock();
+  const r = await createBridge({ baseUrl: m.url }).getBudgets();
+  assert.deepEqual([r.ok, r.agents], [true, [{ agent: 'a' }]]);
   m.srv.close();
   const raw = http.createServer((q, s) => s.end('<html>')); await new Promise((x) => raw.listen(0, '127.0.0.1', x));
-  const r2 = await createBridge({ baseUrl: 'http://127.0.0.1:' + raw.address().port }).getBudgets();
+  const r2 = await createBridge({ baseUrl: 'http://127.0.0.1:' + raw.address().port, companyId: CID }).getBudgets();
   assert.equal(r2.ok, false); raw.close();
 });
 
@@ -106,17 +133,12 @@ test('response over 2 MB is rejected', async () => {
   srv.closeAllConnections(); srv.close();
 });
 
-test('fetchStatuses ignores __proto__ agents; approveGate coerces null note', async () => {
-  const m = await mock((rec) => (rec.method === 'GET'
-    ? { json: { tasks: [{ agent: '__proto__', status: 'done', id: 'p' }, { agent: 'backend', status: 'done', id: 'ok1' }] } }
-    : { json: {} }));
-  const b = createBridge({ baseUrl: m.url });
-  const r = await b.fetchStatuses('P-001');
+test('fetchStatuses ignores __proto__ agents', async () => {
+  const m = await realMock([{ id: 'p', projectId: PID, title: '[__proto__] x', status: 'done' }, { id: 'ok1', projectId: PID, title: '[backend] x', status: 'done' }]);
+  const r = await createBridge({ baseUrl: m.url }).fetchStatuses('P-001');
   assert.deepEqual(Object.keys(r.byAgent), ['backend']);
   assert.equal(Object.getPrototypeOf(r.byAgent), null);
   assert.equal(({}).status, undefined);
-  await b.approveGate('t1', 'approve', null);
-  assert.equal(m.seen[1].body.note, '');
   m.srv.close();
 });
 
@@ -130,7 +152,7 @@ test('empty 404 returns HTTP 404', async () => {
 
 test('off-origin endpoint override is refused', async () => {
   const m = await mock(() => ({ json: {} }));
-  const r = await createBridge({ baseUrl: m.url, endpoints: { budgets: '//evil.example/x' } }).getBudgets();
+  const r = await createBridge({ baseUrl: m.url, companyId: CID, endpoints: { budgets: '//evil.example/x' } }).getBudgets();
   assert.equal(r.ok, false); assert.equal(r.error, 'Off-origin endpoint');
   assert.equal(m.seen.length, 0); m.srv.close();
 });

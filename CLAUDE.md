@@ -38,7 +38,7 @@ review, qa, devops, sales, account-manager, monitoring (15).
 
 ## Running with Paperclip (Optional Hybrid Engine)
 - Prerequisites: Node.js 24.11+ for Paperclip. `npx paperclipai test-drive` (sandboxed) or `npx paperclipai onboard --yes` (persistent local PostgreSQL) serves `http://127.0.0.1:3100`.
-- Env vars: `QUAD_ENGINE=paperclip` and `PAPERCLIP_URL=http://127.0.0.1:3100`. Default `QUAD_ENGINE=local` is unchanged.
+- Env vars: `QUAD_ENGINE=paperclip`, `PAPERCLIP_URL=http://127.0.0.1:3100`, `PAPERCLIP_TOKEN` (board API key from `paperclipai token board create`; required for everything except health) and optional `PAPERCLIP_COMPANY_ID` (auto-discovered otherwise). On Linux Paperclip must run as non-root. Default `QUAD_ENGINE=local` is unchanged.
 - Integration: `COMPANY.md`, `.paperclip.yaml` and `AGENTS.md` package QUAD as an agentcompanies/v1 company; `office/paperclip-bridge.js` (stdlib HTTP client, never throws) submits tasks/gates and reads statuses. Every task still runs the `office/guard.js` hook, and `company/pricing-internal.json` stays finance-only (denied to all other agents).
 
 ## Hard rules
