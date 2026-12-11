@@ -97,17 +97,18 @@ test('an employee asking for approval opens a gate; reject stops, edit reruns th
   assert.strictEqual(t.pl.approve('P-001', 'approve', '', 'test').ok, false); // nothing waiting any more
 });
 
-test('a failed stage goes to monitoring for repair (max 2), then the project stops', async () => {
+test('a failed stage goes to monitoring for repair; the same failure repeating stops the project (no token burn)', async () => {
   const t = setup({ intake: { throw: 'boom' } });
   t.pl.start('P-001'); await t.idle();
-  assert.strictEqual(t.calls.filter((c) => c.key === 'intake').length, 3);
-  assert.strictEqual(t.calls.filter((c) => c.key === 'repair').length, 2);
+  assert.strictEqual(t.calls.filter((c) => c.key === 'intake').length, 2); // try + one repaired retry, same failure again -> stop
+  assert.strictEqual(t.calls.filter((c) => c.key === 'repair').length, 1);
+  assert.strictEqual(t.st().halted.code, 'repeat');
   assert.ok(t.calls.filter((c) => c.key === 'repair').every((c) => c.web === true));
   assert.ok(t.team.some((m) => m.includes('بيتصلّح بواسطة مسؤول المراقبة')));
-  assert.ok(t.chats.monitoring && t.chats.monitoring.length === 2);
+  assert.ok(t.chats.monitoring && t.chats.monitoring.length === 1);
   assert.strictEqual(t.st().state, 'failed');
   assert.strictEqual(t.st().repairing, null);
-  assert.strictEqual(t.st().stages[0].retries, 2);
+  assert.strictEqual(t.st().stages[0].retries, 1);
   // restart continues from the failed stage
   assert.ok(t.pl.start('P-001').ok);
 });
@@ -228,11 +229,11 @@ test('parallel pair: one side failing stops the project; the other side keeps it
   const row = (n) => t.st().stages.find((r) => r.name === n);
   assert.strictEqual(row('architecture').status, 'failed');
   assert.strictEqual(row('uiux').status, 'done'); // ran in parallel and finished
-  assert.strictEqual(t.calls.filter((c) => c.key === 'architecture').length, 3); // try + 2 repaired retries
-  assert.strictEqual(t.calls.filter((c) => c.key === 'repair').length, 2);
+  assert.strictEqual(t.calls.filter((c) => c.key === 'architecture').length, 2); // try + 1 retry; identical failure -> stop
+  assert.strictEqual(t.calls.filter((c) => c.key === 'repair').length, 1);
   assert.strictEqual(t.calls.filter((c) => c.key === 'uiux').length, 1);
   assert.ok(!t.calls.some((c) => ['database', 'backend', 'frontend', 'review', 'qa'].includes(c.key)));
-  assert.ok(t.team.some((m) => m.includes('architecture فشل')));
+  assert.ok(t.team.some((m) => m.includes('architecture وقف')));
   assert.strictEqual(t.st().pending_approval, null);
 });
 
