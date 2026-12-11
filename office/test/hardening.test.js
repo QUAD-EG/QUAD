@@ -79,8 +79,9 @@ test('tokenstore: DPAPI path on win32, safe fallback, legacy plain upgrade', () 
   assert.strictEqual(w.save('tok_secret'), 'dpapi');
   assert.ok(!fs.readFileSync(file, 'utf8').includes('tok_secret'), 'plain token must not hit disk');
   assert.strictEqual(w.read(), 'tok_secret');
-  // PowerShell failure -> fallback file
-  const bad = createTokenStore({ file, platform: 'win32', exec: () => ({ status: 1, stdout: '' }) });
+  // PowerShell failure -> refuses plaintext by default, falls back to the file only when explicitly allowed
+  assert.throws(() => createTokenStore({ file, platform: 'win32', exec: () => ({ status: 1, stdout: '' }) }).save('t2'), /refusing to store token in plaintext/);
+  const bad = createTokenStore({ file, platform: 'win32', exec: () => ({ status: 1, stdout: '' }), allowPlainFallback: true, warn: () => {} });
   assert.strictEqual(bad.save('t2'), 'file'); assert.strictEqual(bad.read(), 't2');
   // legacy plain file gets upgraded on read
   fs.writeFileSync(file, 'legacy_tok');

@@ -12,6 +12,7 @@ const REPO = 'QUAD-EG/QUAD';
 const HOSTS = ['api.github.com', 'codeload.github.com', 'github.com'];
 const MAX_ZIP = 200 * 1024 * 1024; // compressed download cap
 const LIM = { entries: 20000, entry: 100 * 1024 * 1024, total: 500 * 1024 * 1024, ratio: 200 };
+// company/pricing-internal.json is the owner's local, untracked floors file: never overwritten (the example template is updated normally).
 const SKIP = [/^projects\//, /^office\/data\//, /^office\/node-runtime\//, /^company\/pricing\.json$/, /^company\/pricing-internal\.json$/, /^\.git\//, /^\.gitignore$/];
 const REMOVED = ['.claude/skills/company', '.claude/skills/daily', '.claude/skills/hire', '.claude/skills/meeting'];
 

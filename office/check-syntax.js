@@ -29,6 +29,6 @@ for (const f of fs.readdirSync(agents).filter((x) => x.endsWith('.md'))) {
   if (m && !/^model: (haiku|sonnet)$/m.test(m[1])) problems.push(`.claude/agents/${f}: model must be haiku or sonnet`);
   n++;
 }
-for (const j of ['company/pricing.json', 'company/pricing-internal.json', 'company/pricing.defaults.json', 'office/chat-settings.json']) { try { JSON.parse(fs.readFileSync(path.join(ROOT, j), 'utf-8')); } catch (e) { problems.push(`${j}: ${e.message}`); } n++; }
+for (const j of ['company/pricing.json', 'company/pricing-internal.example.json', 'company/pricing.defaults.json', 'office/chat-settings.json']) { try { JSON.parse(fs.readFileSync(path.join(ROOT, j), 'utf-8')); } catch (e) { problems.push(`${j}: ${e.message}`); } n++; }
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
 console.log(`ok: ${n} files checked`);
