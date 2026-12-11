@@ -129,3 +129,8 @@ Done: `COMPANY.md`, `.paperclip.yaml`, `AGENTS.md` (PR 59), `office/paperclip-br
 2. Start QUAD with `QUAD_ENGINE=paperclip` (and `PAPERCLIP_URL=http://127.0.0.1:3100`).
 3. Confirm `GET /api/paperclip/status` returns connected and the UI pill updates.
 4. Run a minimal P-002 project intake -> backend -> qa; verify Bash commands run inside `projects/P-002/workspace/` and `pricing-internal.json` stays blocked for code agents.
+
+### Live results 2026-12-11 (real paperclipai 2026.1207.0, Linux cloud container, Node 24.11.1, `paperclipai up`)
+- Verified: `/api/health`; QUAD `GET /api/paperclip/status` with `QUAD_ENGINE=paperclip` returned 200, `engine=paperclip`, `health.ok=true`, `Cache-Control: no-store`, `nosniff`.
+- Mismatch found and fixed: the bridge's `/api/tasks`, `/api/projects/:id/tasks`, `/api/tasks/:id/approval`, `/api/budgets` do not exist. Real API is company-scoped with a board bearer key: issues (`/api/companies/:c/issues`), projects, `/api/issues/:id/approvals` + `/api/approvals/:id/approve|reject|request-revision`, `/budgets/overview`. Bridge rewritten (agent role carried as `[agent]` title prefix); submit, status listing, approve/edit(request-revision) and budgets were exercised live and worked.
+- NOT verified: the actual `intake -> backend -> qa` agent run, Bash inside `projects/P-002/workspace/`, and pricing-internal blocking under Paperclip. The cloud container has no Claude credentials and no Paperclip agents/adapters were created, so no agent could execute. Next: on the laptop, `paperclipai onboard`, sign in Claude, create agents, then re-run steps 4.

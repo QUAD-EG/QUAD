@@ -23,11 +23,17 @@ function mockPaperclip(statusFor) {
     req.on('end', () => {
       hits.push({ method: req.method, url: req.url, body: b ? JSON.parse(b) : null });
       const send = (o, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+      const CID = '11111111-1111-1111-1111-111111111111', PID = '22222222-2222-2222-2222-222222222222';
       if (req.url === '/api/health') return send({ ok: true });
-      if (req.method === 'POST' && req.url === '/api/tasks') { const j = JSON.parse(b); tasks[j.agent] = 'T-' + j.agent; return send({ id: 'T-' + j.agent, status: 'todo' }); }
-      if (/^\/api\/projects\/P-\d+\/tasks$/.test(req.url)) return send({ tasks: Object.keys(tasks).map((a) => ({ id: tasks[a], agent: a, status: statusFor(a) })).concat(Object.keys(tasks).map((a) => ({ id: 'OLD-' + a, agent: a, status: 'done' }))) });
-      if (/^\/api\/tasks\/[^/]+\/approval$/.test(req.url)) return send({ ok: true });
-      if (req.url === '/api/budgets') return send({ agents: [{ agent: 'backend', spent: 3, budget: 10 }] });
+      if (req.url === '/api/companies') return send([{ id: CID }]);
+      if (req.url === '/api/companies/' + CID + '/projects') return send(req.method === 'POST' ? { id: PID, name: JSON.parse(b).name } : [{ id: PID, name: 'P-001' }]);
+      if (req.method === 'POST' && req.url === '/api/companies/' + CID + '/issues') {
+        const j = JSON.parse(b); const agent = /^\[([a-z-]+)\]/.exec(j.title)[1]; tasks[agent] = 'T-' + agent; return send({ id: 'T-' + agent, status: 'backlog' }, 201);
+      }
+      if (req.method === 'GET' && req.url.startsWith('/api/companies/' + CID + '/issues')) return send(Object.keys(tasks).map((a) => ({ id: tasks[a], projectId: PID, title: '[' + a + '] x', status: statusFor(a) })).concat(Object.keys(tasks).map((a) => ({ id: 'OLD-' + a, projectId: PID, title: '[' + a + '] old', status: 'done' }))));
+      if (/^\/api\/issues\/[^/]+\/approvals$/.test(req.url)) return send([{ id: 'AP1', status: 'pending' }]);
+      if (/^\/api\/approvals\/AP1\/(approve|reject|request-revision)$/.test(req.url)) return send({ ok: true });
+      if (req.url === '/api/companies/' + CID + '/budgets/overview') return send({ policies: [{ agent: 'backend', spent: 3, budget: 10 }] });
       send({ error: 'nf' }, 404);
     });
   });
@@ -76,12 +82,12 @@ test('paperclip engine submits tasks, records taskId, reaches gate and forwards 
   const sj = rj(path.join(x.PROJECTS, 'P-001', 'finance', 'stage.json'));
   assert.equal(sj.taskId, 'T-finance'); assert.equal(sj.status, 'needs_approval');
   assert.equal(rj(path.join(x.PROJECTS, 'P-001', 'intake', 'stage.json')).taskId, 'T-intake');
-  const sub = pc.hits.find((h) => h.method === 'POST' && h.url === '/api/tasks');
-  assert.equal(sub.body.projectId, 'P-001'); assert.ok(sub.body.prompt.includes('P-001'));
+  const sub = pc.hits.find((h) => h.method === 'POST' && h.url.endsWith('/issues'));
+  assert.equal(sub.body.projectId, '22222222-2222-2222-2222-222222222222'); assert.ok(sub.body.description.includes('P-001'));
   x.pl.approve('P-001', 'approve', 'تمام', 'test');
-  for (let i = 0; i < 50 && !pc.hits.some((h) => h.url.endsWith('/approval')); i++) await new Promise((r) => setTimeout(r, 10));
-  const ap = pc.hits.find((h) => h.url === '/api/tasks/T-finance/approval');
-  assert.ok(ap, 'approval forwarded'); assert.equal(ap.body.decision, 'approve'); assert.equal(ap.body.note, 'تمام');
+  for (let i = 0; i < 50 && !pc.hits.some((h) => h.url.startsWith('/api/approvals/')); i++) await new Promise((r) => setTimeout(r, 10));
+  const ap = pc.hits.find((h) => h.url === '/api/approvals/AP1/approve');
+  assert.ok(ap, 'approval forwarded'); assert.equal(ap.body.decisionNote, 'تمام');
   await x.idle();
 });
 
