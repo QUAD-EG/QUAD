@@ -94,7 +94,7 @@
   var UP_EXT = /\.(txt|md|json|csv|js|ts|py|png|jpe?g|webp)$/i, UP_MAX = 5 * 1024 * 1024;
   function upUrl(ch, file) { return '/api/chat/uploads/' + encodeURIComponent(ch) + '/' + encodeURIComponent(file); }
 
-  // mount(container, channel, opts{showSender, typingName, onMessages, readOnly}) -> {start, stop, setReadOnly}
+  // mount(container, channel, opts{showSender, typingName, onMessages, onTurn, readOnly}) -> {start, stop, setReadOnly}
   function mount(box, channel, opts) {
     opts = opts || {};
     var uid = 'ch' + Math.random().toString(36).slice(2, 8);
@@ -140,7 +140,8 @@
       foot.appendChild(rb);
     }
     // Live reply bubble, updated in place (no list rebuild) from SSE delta/tool events
-    function setStreaming(on) { stopBtn.hidden = !on; if (!on && sb) { sb = null; } }
+    var roundOn = false;   // a multi-speaker round is running: the stop button stays on between speakers
+    function setStreaming(on) { stopBtn.hidden = !(on || roundOn); if (!on && sb) { sb = null; } }
     var paintQ = false;
     function paintStream() {
       if (paintQ || !sb) return; paintQ = true;
@@ -152,24 +153,36 @@
         if (stick) list.scrollTop = list.scrollHeight;
       });
     }
+    // Live bubble for one speaker (group chats name the speaker: "<name> يتحدث الآن..." plus a role badge)
+    function openBubble(d) {
+      var group = Boolean(d.role);
+      var rid = group ? d.role : (/^(team|manager|meet-)/.test(channel) ? 'orchestrator' : channel);
+      var who = group ? (d.name || titles[d.role] || d.role) : (opts.typingName || titles[rid] || 'الموظف');
+      var wrap = el('div', { 'class': 'msg-row theirs streaming' }), b = el('div', { 'class': 'msg msg-agent' });
+      var body = el('div', { 'class': 'msg-live' }), pill = el('div', { 'class': 'tool-pill', role: 'status' }); pill.hidden = true;
+      var head = el('strong', {}, who); b.appendChild(head);
+      if (group) { b.appendChild(el('span', { 'class': 'role-badge' }, d.role)); b.appendChild(el('small', { 'class': 'speaking' }, who + ' يتحدث الآن...')); }
+      b.append(body, pill); wrap.append(avatar(rid), b);
+      var e0 = list.querySelector('.empty'); if (e0) list.removeChild(e0);
+      sb = { id: d.id, wrap: wrap, body: body, pill: pill, raw: '', tool: '', base: shownAgents() };
+      list.appendChild(wrap); setStreaming(true); markRegen();
+    }
+    function dropBubble() { if (sb) { try { list.removeChild(sb.wrap); } catch (e) { /* gone */ } sb = null; } }
     function onStream(kind, d) {
       if (!active || !d) return;
-      if (kind === 'delta' || kind === 'tool') {
-        if (!sb || sb.id !== d.id) {
-          var rid = /^(team|manager|meet-)/.test(channel) ? 'orchestrator' : channel;
-          var who = opts.typingName || titles[rid] || 'الموظف';
-          var wrap = el('div', { 'class': 'msg-row theirs streaming' }), b = el('div', { 'class': 'msg msg-agent' });
-          var body = el('div', { 'class': 'msg-live' }), pill = el('div', { 'class': 'tool-pill', role: 'status' }); pill.hidden = true;
-          b.append(el('strong', {}, who), body, pill); wrap.append(avatar(rid), b);
-          var e0 = list.querySelector('.empty'); if (e0) list.removeChild(e0);
-          sb = { id: d.id, wrap: wrap, body: body, pill: pill, raw: '', tool: '', base: shownAgents() };
-          list.appendChild(wrap); setStreaming(true); markRegen();
-        }
+      if (kind === 'speaker') {   // a new speaker takes the floor: the previous bubble is finished first
+        dropBubble(); roundOn = true; openBubble(d); paintStream();
+      } else if (kind === 'delta' || kind === 'tool') {
+        if (!sb || sb.id !== d.id) { dropBubble(); openBubble(d); }
         if (kind === 'delta') { sb.raw += d.text || ''; sb.tool = ''; } else sb.tool = String(d.tool || '');
         paintStream();
-      } else {   // done | error
-        if (sb && sb.id === d.id) { try { list.removeChild(sb.wrap); } catch (e) { /* gone */ } sb = null; }
-        setStreaming(false); if (kind === 'error') { err.hidden = false; err.textContent = 'الرد ماوصلش: ' + (d.error || ''); }
+      } else if (d.turn) {   // one speaker finished inside a round: bubble replaced by the saved message, stop stays visible
+        if (sb && sb.id === d.id) dropBubble();
+        if (opts.onTurn && d.msg) { try { opts.onTurn(d.msg); } catch (e) { /* listener must not break the stream */ } }
+        poll();
+      } else {   // done (single reply or end of round) | error
+        if (sb && (sb.id === d.id || d.round || kind === 'error')) dropBubble();
+        roundOn = false; setStreaming(false); if (kind === 'error') { err.hidden = false; err.textContent = 'الرد ماوصلش: ' + (d.error || ''); }
         poll();
       }
     }
@@ -255,7 +268,7 @@
         var d; try { d = JSON.parse(ev.data); } catch (e) { return; }
         err.hidden = true; render(Array.isArray(d.messages) ? d.messages : []); status();
       });
-      ['delta', 'tool', 'done', 'error'].forEach(function (k) {
+      ['speaker', 'delta', 'tool', 'done', 'error'].forEach(function (k) {
         es.addEventListener(k, function (ev) { var d = null; try { d = JSON.parse(ev.data); } catch (e) { return; } onStream(k, d); });
       });
       es.onerror = function () { setPoll(5000); };   // EventSource retries by itself; polling covers the gap
@@ -323,7 +336,7 @@
     if (opts.readOnly) setReadOnly(true);
     return {
       start: function () { active = true; loaded = false; shown = []; poll(); clearInterval(timer); timer = setInterval(poll, 5000); openStream(); },
-      stop: function () { active = false; sb = null; stopBtn.hidden = true; clearTimeout(fast); fast = null; clearInterval(timer); timer = null; closeStream(); if (voice) voice.stop(); },
+      stop: function () { active = false; sb = null; roundOn = false; stopBtn.hidden = true; clearTimeout(fast); fast = null; clearInterval(timer); timer = null; closeStream(); if (voice) voice.stop(); },
       setReadOnly: setReadOnly
     };
   }

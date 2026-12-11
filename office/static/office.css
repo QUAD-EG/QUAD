@@ -274,3 +274,5 @@ section[hidden]{display:none!important}
 .msg-table{border-collapse:collapse;font-size:.95em}
 .msg-table th,.msg-table td{border:1px solid #94a3b866;padding:3px 8px;text-align:start}
 .msg-table th{background:#94a3b822}
+.role-badge{display:inline-block;margin-inline-start:.4em;padding:0 .5em;border-radius:999px;background:rgba(127,127,127,.2);font-size:.72em;vertical-align:middle}
+.msg .speaking{display:block;opacity:.7}
