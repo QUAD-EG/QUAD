@@ -1,5 +1,7 @@
 'use strict';
 // Providers: per-agent provider/model, NVIDIA key masking, NVIDIA client against a local mock, and the HTTP endpoints.
+// CI Windows runners may lack a working DPAPI; these tests check key handling, not encryption (tokenstore.test.js covers that).
+process.env.QUAD_ALLOW_PLAIN_TOKENS = '1';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
