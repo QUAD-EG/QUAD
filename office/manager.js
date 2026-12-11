@@ -405,7 +405,7 @@ function createManager(deps) {
     const r = await runOnce(prompt, { tools: WEB_TOOLS, timeoutMs: 150000, maxTurns: 10, model: model === 'haiku' ? 'haiku' : 'sonnet', role: persona ? persona.id : 'manager', secret: !persona || persona.id === 'finance', onDelta: io.onDelta || null, signal: io.signal || null }); // only the manager and finance may read the secret price file
     if (!r.ok) return r.stopped ? null : r.err;
     if (r.stopped) { // the owner pressed stop: keep what was written, never run actions from a half answer
-      const cut = r.text.indexOf('```actions');
+      const cut = r.text.search(/`{2,3}(a(c(t(i(o(n(s)?)?)?)?)?)?)?\s*$|```actions/);
       const part = (cut >= 0 ? r.text.slice(0, cut) : r.text).trim();
       if (part) chatAppend(ch, persona ? persona.id : 'orchestrator', part);
       return null;
