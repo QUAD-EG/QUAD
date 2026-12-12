@@ -12,7 +12,7 @@
   function say(text, bad) { ui.msg.textContent = text; ui.msg.className = 'pv-msg' + (bad ? ' err' : ''); }
   function errText(j) { return (j.errors && j.errors.join(' | ')) || j.error || 'فشل'; }
   function paint() {
-    ui.badge.textContent = st.hasToken ? (st.enabled ? 'مُفعّل (' + st.maskedToken + ')' : 'موقوف (' + st.maskedToken + ')') : 'غير مُضاف';
+    ui.badge.textContent = st.hasToken ? (st.enabled ? 'مُفعّل (' + st.maskedToken + ')' : 'موقوف (' + st.maskedToken + ')') : (st.reenter || 'غير مُضاف');
     ui.badge.className = 'pv-badge' + (st.enabled ? ' on' : '');
     if (document.activeElement !== ui.chat) ui.chat.value = st.chatId || '';
     ['approval', 'fail', 'done'].forEach(function (k) { ui.ev[k].checked = !!st.events[k]; });
@@ -21,7 +21,7 @@
   function load() {
     return api('GET', '/api/telegram/status').then(function (j) {
       if (j._status !== 200) return;
-      st = { enabled: !!j.enabled, hasToken: !!j.hasToken, maskedToken: j.maskedToken || '', chatId: j.chatId || '', events: j.events || st.events }; paint();
+      st = { reenter: j.reenter || '', enabled: !!j.enabled, hasToken: !!j.hasToken, maskedToken: j.maskedToken || '', chatId: j.chatId || '', events: j.events || st.events }; paint();
     }).catch(function () {});
   }
   function save(test) {

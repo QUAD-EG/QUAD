@@ -1004,8 +1004,9 @@ function handle(req, res) {
     if (urlPath === '/api/routine') return send(res, 200, { running: routineBusy.v });
     if (urlPath === '/api/shell/status') return send(res, 200, gitshell.status());
     if (urlPath === '/api/update') return send(res, 200, updater.status());
-    if (urlPath === '/api/update/signin') return send(res, 200, ghLogin.status());
+    if (urlPath === '/api/update/signin') return send(res, 200, Object.assign({}, ghLogin.status(), !readToken() && tokenStore.legacy() ? { reenter: require('./tokenstore.js').LEGACY_MESSAGE } : {}));
     if (urlPath === '/api/skills') return send(res, 200, skills.list());
+    if (urlPath === '/api/whoami') return send(res, 200, { app: 'quad-office', pid: process.pid });
     if (urlPath === '/api/agents') return send(res, 200, agents());
     if (urlPath === '/api/projects') return send(res, 200, projects());
     { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }

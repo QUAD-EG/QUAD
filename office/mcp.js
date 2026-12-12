@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
-const { createTokenStore } = require('./tokenstore.js');
+const { createTokenStore, LEGACY_MESSAGE } = require('./tokenstore.js');
 
 const TOGGLES = ['playwright', 'context7', 'figma', 'ghClientRepo'];
 const DEFAULTS = { playwright: false, context7: false, figma: true, ghClientRepo: false };
@@ -89,7 +89,7 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
   }
   async function status() {
     const t = readFigma();
-    return { toggles: toggles(), hasFigmaToken: !!t, maskedFigmaToken: mask(t), availability: await availability() };
+    return { toggles: toggles(), hasFigmaToken: !!t, reenter: !t && store.legacy() ? LEGACY_MESSAGE : '', maskedFigmaToken: mask(t), availability: await availability() };
   }
   return { toggles, setToggles, setFigmaToken, deleteFigmaToken, serversFor, configFor, configPath, status, availability, hasFigmaToken: () => !!readFigma() };
 }
