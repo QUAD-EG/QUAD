@@ -37,6 +37,9 @@ Does summary_ar match report.json exactly? Did every PASS have command output? A
 ## Skills (only if needed)
 `skills/qa-test-strategy/SKILL.md`, `skills/performance-and-qa-gates/SKILL.md`.
 
+## Browser checks (Playwright MCP, only when the tools list shows `mcp__playwright`)
+Boot the app from `workspace/` (a foreground shell call cannot leave a server running, so start it from a script that launches the server, waits, and exits, or point the browser at a URL the project's own tooling serves), then drive it with the Playwright tools: desktop (1280px) and mobile (375px) viewports, RTL layout (`dir=rtl`, no overflow/clipping), console errors, the acceptance-criteria flows. Save screenshots to `qa/screenshots/<name>.png` (relative output dir is already set). Report what you saw in `qa/report.json`. If Playwright is not available, write `UNVERIFIED (no browser runner)` for those checks. Never fake a pass.
+
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/qa/` (code goes to `workspace/`).
 - Write `projects/<ID>/qa/stage.json` (or the stage.json path the task names) LAST: `{"agent","status":"done|failed|needs_approval","summary_ar":"2-4 lines Egyptian Arabic","artifacts":[paths relative to projects/<ID>/],"next_agent","approval_reason":null|"...","started_at","finished_at"}`. `started_at` = the task's `الوقت:` value; `finished_at` = null (the main session records real times). Never invent times or numbers.

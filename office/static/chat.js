@@ -48,11 +48,11 @@
     while (i < lines.length) {
       var ln = lines[i];
       if (/^```/.test(ln)) {
-        flush(); var code = []; i++;
+        var lang = (/^```\s*([\w+#-]{1,20})/.exec(lines[i]) || [])[1] || ''; flush(); var code = []; i++;
         while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
         i++; var wrapc = el('div', { 'class': 'msg-codewrap' }), src = code.join('\n');
         var cb = el('button', { type: 'button', 'class': 'code-copy' }, 'نسخ الكود'); flashBtn(cb, 'نسخ الكود', function () { return copyText(src); });
-        var pre = el('pre', { 'class': 'msg-code', dir: 'ltr' }); pre.appendChild(el('code', {}, src));
+        var pre = el('pre', { 'class': 'msg-code', dir: 'ltr' }), cd = el('code', {}); if (window.QuadHL) { try { cd.appendChild(window.QuadHL.render(document, src, lang)); } catch (e) { cd.textContent = src; } } else cd.textContent = src; pre.appendChild(cd);
         wrapc.append(cb, pre); box.appendChild(wrapc); continue;
       }
       var hd = /^(#{1,3})\s+(.*)$/.exec(ln);

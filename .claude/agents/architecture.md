@@ -51,6 +51,9 @@ Any endpoint missing a status code? Any version stated twice differently? Any un
 ## Skills (only if needed)
 `skills/architecture-adr-decisions/SKILL.md`, `skills/api-design/SKILL.md`, and per profile `skills/typescript-node-backend/SKILL.md`, `skills/python-fastapi/SKILL.md`, `skills/postgres-migrations/SKILL.md`, `skills/mobile-flutter/SKILL.md`.
 
+## Live docs (Context7 MCP, only when the tools list shows `mcp__context7`)
+Before fixing a framework/library version or API in `arch.json`, resolve it with Context7 (resolve-library-id then get-library-docs) and record the version/API you verified. If Context7 is not available, mark those choices `UNVERIFIED (docs not checked)`.
+
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/architecture/` (code goes to `workspace/`).
 - Write `projects/<ID>/architecture/stage.json` (or the stage.json path the task names) LAST: `{"agent","status":"done|failed|needs_approval","summary_ar":"2-4 lines Egyptian Arabic","artifacts":[paths relative to projects/<ID>/],"next_agent","approval_reason":null|"...","started_at","finished_at"}`. `started_at` = the task's `الوقت:` value; `finished_at` = null (the main session records real times). Never invent times or numbers.

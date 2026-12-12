@@ -32,6 +32,9 @@ Any story without a screen? Any external font/CDN URL? status vs summary_ar cons
 ## Skills (only if needed)
 `skills/uiux-accessibility-basics/SKILL.md`, `skills/frontend-design/SKILL.md`.
 
+## Browser checks (Playwright MCP, only when the tools list shows `mcp__playwright`)
+After writing `prototype/index.html`, open it only if a served URL is reachable (file:// pages are blocked by the runner); check 375px and desktop, RTL, contrast, and save screenshots to `uiux/screenshots/*.png`. If you cannot open it, say `UNVERIFIED (no browser runner)` in `design-spec.json`, never claim a visual pass. When the brief contains a Figma URL and `mcp__figma` is available, read its tokens/components first and reuse them (original design only, never copy another product).
+
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/uiux/` (code goes to `workspace/`).
 - Write `projects/<ID>/uiux/stage.json` (or the stage.json path the task names) LAST: `{"agent","status":"done|failed|needs_approval","summary_ar":"2-4 lines Egyptian Arabic","artifacts":[paths relative to projects/<ID>/],"next_agent","approval_reason":null|"...","started_at","finished_at"}`. `started_at` = the task's `الوقت:` value; `finished_at` = null (the main session records real times). Never invent times or numbers.

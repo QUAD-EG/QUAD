@@ -85,6 +85,7 @@
     var tgHost = el('div', 'tg-host');
     sec.append(h1, line, krow, keyMsg, h2, list, bAg, agMsg, tgHost);
     if (window.officeTelegramMount) window.officeTelegramMount(tgHost);
+    if (window.QuadTools) { sec.append(window.QuadTools.node()); window.QuadTools.load(); }
   }
   function load() {
     api('GET', '/api/providers').then(function (j) {
