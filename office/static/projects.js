@@ -57,13 +57,14 @@
     }, function (e) { msg(e.message, 'pj-err'); });
   }
   /* ---------- editable summary review (draft) ---------- */
+  document.body.appendChild($('#pjDraftModal')); // outside the transformed window so it centers on the screen
   var draft = null; // { id?, request, constraints, meeting?, title? }
   function dmsg(t, bad) { var m = $('#pjDraftMsg'); m.textContent = t || ''; m.className = bad ? 'pj-err' : ''; }
   function openDraft(d) {
     draft = { id: d.id || null, meeting: d.meeting || null, title: d.title || '' };
     $('#pjDraftReq').value = d.request || ''; $('#pjDraftCons').value = d.constraints || '';
     dmsg(''); $('#pjDraftSave').disabled = false; $('#pjDraftGo').disabled = false;
-    if (typeof window.officeShowTab === 'function') window.officeShowTab('projects'); else { var tb = document.querySelector('[data-tab="projects"]'); if (tb) tb.click(); }
+    var tabEl = $('#tab-projects'), tb = document.querySelector('#dock [data-tab="projects"]') || document.querySelector('[data-tab="projects"]'); if (tabEl && tb && !tabEl.getClientRects().length) tb.click();
     $('#pjDraftModal').hidden = false; $('#pjDraftReq').focus();
   }
   window.officeDraft = openDraft;
