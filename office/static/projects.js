@@ -130,6 +130,25 @@
     }, function (e) { m.textContent = e.message; });
   }
   $('#pjUpdate').onclick = update;
+  /* ---------- automatic update: on/off toggle + last status ---------- */
+  function autoRender(u) {
+    var a = u.auto || {}, box = $('#pjAuto'), parts = [];
+    box.checked = a.enabled !== false;
+    if (a.enabled === false) parts.push('التحديث التلقائي مقفول');
+    else {
+      if (a.lastCheck) parts.push('آخر فحص: ' + new Date(a.lastCheck).toLocaleString('ar-EG'));
+      if (a.lastResult) parts.push(a.lastResult);
+      if (a.waiting) parts.push('هيتطبّق أول ما الشغل يخلص');
+    }
+    var r = u.lastRun; if (r && r.rolledBack) parts.push('آخر تحديث فشل ورجعنا للنسخة القديمة (' + (r.reason || '') + ')'); else if (r && r.ok) parts.push('آخر تحديث اتأكّد ✓');
+    if (u.pendingVerify) parts.push('بيتأكّد من النسخة الجديدة…');
+    $('#pjAutoMsg').textContent = parts.join(' · ');
+  }
+  function autoPoll() { fetch('/api/update').then(function (r) { return r.ok ? r.json() : null; }).then(function (u) { if (u) autoRender(u); }).catch(function () {}); }
+  $('#pjAuto').onchange = function () {
+    var on = this.checked; post('/api/update/auto', { enabled: on }).then(autoRender, function (e) { $('#pjAutoMsg').textContent = e.message; });
+  };
+  autoPoll(); setInterval(autoPoll, 30000);
   /* ---------- self-test (real end-to-end smoke test on this computer, throwaway temp project) ---------- */
   var STI = { pass: '✓', warn: '!', fail: '✗', skip: '–', running: '…' };
   function renderSelfTest(t) {

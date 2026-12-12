@@ -94,6 +94,26 @@ function openLog() {
   try { fs.mkdirSync(path.dirname(SERVER_LOG), { recursive: true }); return fs.openSync(SERVER_LOG, 'a'); } catch (_) { return 'ignore'; }
 }
 
+const rb = require('./rollback.js');
+// After an in-app update the new server must answer its health check; otherwise the old files come back and the old version starts again.
+let expectRestart = false;
+function failUpdate(why) {
+  log(`update failed (${why}): rolling back`);
+  const r = rb.rollback(PROJECT_DIR, why); log(`rollback restored=${r.restored} deleted=${r.deleted} failed=${r.failed.length}`);
+}
+async function superviseUpdate(proc) {
+  if (!rb.pending(PROJECT_DIR)) return;
+  const t0 = Date.now();
+  while (Date.now() - t0 < READY_TIMEOUT_MS) {
+    if (proc !== server || proc.exitCode !== null || proc.signalCode) return; // the exit handler decides
+    if (await probe(PROBE_URL, 1000)) { rb.confirm(PROJECT_DIR); log('update verified'); return; }
+    await sleep(1000);
+  }
+  if (proc !== server || !rb.pending(PROJECT_DIR)) return;
+  failUpdate('health check timeout'); expectRestart = true;
+  try { spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch (_) { /* not windows */ }
+  try { proc.kill(); } catch (_) { /* gone */ }
+}
 let restarts = 0, startedAt = 0;
 function startServer() {
   startedAt = Date.now();
@@ -104,8 +124,11 @@ function startServer() {
     stdio: ['ignore', openLog(), openLog()],
   });
   log(`server spawned pid=${server.pid}`);
+  superviseUpdate(server).catch((e) => log(`update supervision error: ${e.message}`));
   server.once('exit', (code, signal) => {
     log(`server exited code=${code} signal=${signal}`);
+    if (expectRestart) { expectRestart = false; setTimeout(startServer, 800); return; }
+    if (rb.pending(PROJECT_DIR) && code !== 0 && code !== 75 && restarts < 5) { restarts += 1; failUpdate(`server crashed code=${code}`); setTimeout(startServer, 800); return; }
     // Exit 75 = the server asked for a restart (an in-app update changed its code): start it again, the window reloads by itself.
     if (Date.now() - startedAt > 600000) restarts = 0; // stable for 10 min: the counter starts over
     if (code === 75 && restarts < 5) { restarts += 1; log('restarting server after update'); setTimeout(startServer, 800); return; }

@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const zlib = require('zlib');
+const vm = require('vm');
+const rb = require('./rollback.js');
 const NEEDS_LOGIN = 'محتاج تسجيل دخول GitHub';
 const REPO = 'QUAD-EG/QUAD';
 const HOSTS = ['api.github.com', 'codeload.github.com', 'github.com'];
@@ -39,6 +41,9 @@ function get(host, p, token, hops = 0) {
   });
 }
 
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
 // Minimal zip reader (central directory; stored + deflate) with zip-bomb / Zip64 limits.
 function unzip(buf, lim = LIM) {
   let e = buf.length - 22; while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
@@ -50,7 +55,7 @@ function unzip(buf, lim = LIM) {
   let total = 0;
   for (let i = 0; i < n; i++) {
     if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new Error('zip تالف');
-    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24), nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const method = buf.readUInt16LE(p + 10), crc = buf.readUInt32LE(p + 16), csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24), nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
     if (csize === 0xffffffff || usize === 0xffffffff || off === 0xffffffff) throw new Error('zip64 غير مدعوم');
     const name = buf.toString('utf8', p + 46, p + 46 + nl); p += 46 + nl + xl + cl;
     if (name.endsWith('/')) continue;
@@ -63,15 +68,36 @@ function unzip(buf, lim = LIM) {
     const raw = buf.subarray(ds, ds + csize);
     const data = method === 0 ? raw : zlib.inflateRawSync(raw, { maxOutputLength: Math.max(usize, 1) });
     if (data.length > lim.entry) throw new Error('zip كبير زيادة');
+    if (crc32(data) !== crc) throw new Error('zip checksum غلط: ' + name);
     total += data.length; if (total > lim.total) throw new Error('zip كبير زيادة');
     out.push({ name, data });
   }
   return out;
 }
 
-function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [] }) {
-  const st = { running: false, last: null };
+const CHECK_MS = 30 * 60 * 1000, FIRST_MS = 45 * 1000, RETRY_BUSY_MS = 60 * 1000;
+// A new office/*.js that does not even compile must never reach the disk (the running version stays untouched).
+function compileProblems(entries) {
+  const bad = [];
+  for (const en of entries) {
+    const rel = en.name.split('/').slice(1).join('/');
+    if (!/^office\/[^/]+\.js$/.test(rel)) continue;
+    try { new vm.Script('(function(exports,require,module,__filename,__dirname){' + en.data.toString('utf8').replace(/^#!.*/, '') + '\n})', { filename: rel }); } catch (e) { bad.push(rel + ': ' + e.message); }
+  }
+  return bad;
+}
+
+function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedule = { setTimeout, clearTimeout } }) {
+  const st = { running: false, last: null, auto: { enabled: true, lastCheck: null, lastResult: null, waiting: false, next: null } };
   const root = path.resolve(ROOT);
+  const settingsFile = path.join(root, 'office', 'data', 'auto-update.json');
+  try { const j = JSON.parse(fs.readFileSync(settingsFile, 'utf-8')); if (j && j.enabled === false) st.auto.enabled = false; } catch { /* default ON */ }
+  function setEnabled(on) {
+    st.auto.enabled = Boolean(on);
+    try { rb.writeJson(settingsFile, { enabled: st.auto.enabled }); } catch { /* best effort */ }
+    if (!st.auto.enabled) st.auto.waiting = false;
+    return st.auto.enabled;
+  }
   async function run() {
     if (st.running) return st; st.running = true; st.last = { at: iso(), ok: null, msg: 'شغّال…' };
     try {
@@ -81,24 +107,35 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [] }) {
       }
       const auth = [401, 403, 404].includes(lastErr && lastErr.status);
       if (!buf) { st.running = false; st.last = { at: iso(), ok: false, needsLogin: auth, msg: auth ? NEEDS_LOGIN : 'التحديث فشل: ' + lastErr.message }; return st; }
-      const entries = unzip(buf);
+      const entries = unzip(buf); // also verifies every file's CRC32
+      const bad = compileProblems(entries);
+      if (bad.length) { st.running = false; st.last = { at: iso(), ok: false, changed: 0, msg: 'التحديث اترفض (كود مش سليم): ' + bad[0] }; return st; }
       const sha = ((entries[0] && /^[^/]*-([0-9a-f]{7,40})\//i.exec(entries[0].name)) || [])[1] || null; // zipball folder = <owner>-<repo>-<sha>
-      let changed = 0, removed = 0; const locked = [];
+      const from = localSha();
+      const bdir = rb.backupDir(root); try { fs.rmSync(bdir, { recursive: true, force: true }); } catch { /* ignore */ }
+      let changed = 0, removed = 0; const locked = [], touched = [];
       for (const en of entries) {
         const rel = en.name.split('/').slice(1).join('/');
         if (!rel || rel.includes('..') || SKIP.some((r) => r.test(rel))) continue;
         const dest = path.resolve(root, rel);
         if (!dest.startsWith(root + path.sep)) continue;
-        let same = false; try { same = fs.readFileSync(dest).equals(en.data); } catch { /* new file */ }
+        let same = false, existed = false; try { existed = true; same = fs.readFileSync(dest).equals(en.data); } catch { existed = false; }
         if (same) continue;
         try {
+          if (existed) { const bk = path.join(bdir, 'files', rel); fs.mkdirSync(path.dirname(bk), { recursive: true }); fs.copyFileSync(dest, bk); }
           fs.mkdirSync(path.dirname(dest), { recursive: true });
-          const tmp = dest + '.upd'; fs.writeFileSync(tmp, en.data); fs.renameSync(tmp, dest); changed++;
+          const tmp = dest + '.upd'; fs.writeFileSync(tmp, en.data); fs.renameSync(tmp, dest); changed++; touched.push({ rel, existed });
         } catch (err) { try { fs.rmSync(dest + '.upd', { force: true }); } catch { /* ignore */ } locked.push(rel + ' (' + (err.code || err.message) + ')'); }
       }
       for (const r of REMOVED) { const d = path.resolve(root, r); if (fs.existsSync(d) && d.startsWith(root + path.sep)) { fs.rmSync(d, { recursive: true, force: true }); removed++; } }
+      if (locked.length && touched.length) { // a half-applied update is worse than none: put everything back
+        try { rb.writeJson(rb.pendingFile(root), { from, to: sha, at: iso(), files: touched }); rb.rollback(root, 'locked files'); } catch { /* ignore */ }
+        st.last = { at: iso(), ok: false, changed: 0, removed: 0, locked, sha, msg: `التحديث اتلغى: ${locked.length} ملف مقفول (${locked.slice(0, 3).join(', ')}). النسخة القديمة رجعت.` };
+        st.running = false; return st;
+      }
       const note = locked.length ? ` (${locked.length} ملف مقفول اتخطّى: ${locked.slice(0, 3).join(', ')})` : '';
       if (sha && !locked.length) { try { const vf = path.join(root, 'office', 'data', 'version.json'); fs.mkdirSync(path.dirname(vf), { recursive: true }); fs.writeFileSync(vf, JSON.stringify({ sha, at: iso() }) + '\n'); } catch { /* version is informational */ } }
+      if (changed > 0) { try { rb.writeJson(rb.pendingFile(root), { from, to: sha, at: iso(), files: touched }); } catch { /* no rollback possible, update still applied */ } }
       st.last = { at: iso(), ok: !locked.length, changed, removed, locked, sha,
         msg: (changed || removed ? `اتحدّث ${changed} ملف${removed ? ' وإتشال ' + removed + ' قديم' : ''}. اقفل المكتب وافتحه من الأيقونة.` : locked.length ? '' : 'إنت على آخر نسخة.') + note };
     } catch (e) { st.last = { at: iso(), ok: false, msg: 'التحديث فشل: ' + e.message }; }
@@ -117,6 +154,29 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [] }) {
     const same = Boolean(local && remote && (remote.startsWith(local) || local.startsWith(remote)));
     return { local: local ? local.slice(0, 7) : null, remote: remote ? remote.slice(0, 7) : null, upToDate: remote ? (local ? same : null) : null, error: remote ? null : (err ? err.message : 'unknown') };
   }
-  return { run, check, localSha, status: () => st };
+  // Automatic updates: check on launch and every 30 min; apply only while nothing runs (else retry every minute). onUpdated(st) restarts the app.
+  let timer = null, started = null;
+  const plan = (ms) => { if (timer) schedule.clearTimeout(timer); st.auto.next = new Date(Date.now() + ms).toISOString(); timer = schedule.setTimeout(tick, ms); if (timer && timer.unref) timer.unref(); };
+  async function tick() {
+    if (!started) return;
+    let wait = CHECK_MS;
+    try {
+      if (!st.auto.enabled || st.running) { plan(st.running ? RETRY_BUSY_MS : CHECK_MS); return; }
+      const c = await check(); st.auto.lastCheck = iso();
+      if (c.error) { st.auto.lastResult = 'تعذّر الفحص: ' + c.error; }
+      else if (c.upToDate === true) { st.auto.lastResult = 'على آخر نسخة'; st.auto.waiting = false; }
+      else if (started.isBusy()) { st.auto.waiting = true; st.auto.lastResult = 'فيه تحديث جديد، مستني الشغل الجاري يخلص'; wait = RETRY_BUSY_MS; }
+      else {
+        st.auto.waiting = false; const r = await run();
+        st.auto.lastResult = (r.last && r.last.msg) || '';
+        if (r.last && r.last.ok && r.last.changed > 0) { try { started.onUpdated(r); } catch { /* restart is best effort */ } }
+        else if (r.last && r.last.needsLogin) st.auto.lastResult = NEEDS_LOGIN;
+      }
+    } catch (e) { st.auto.lastResult = 'خطأ: ' + e.message; }
+    plan(wait);
+  }
+  function startAuto({ isBusy = () => false, onUpdated = () => {}, firstMs = FIRST_MS } = {}) { started = { isBusy, onUpdated }; plan(firstMs); }
+  function stopAuto() { started = null; if (timer) schedule.clearTimeout(timer); timer = null; }
+  return { run, check, localSha, status: () => st, setEnabled, startAuto, stopAuto, tick };
 }
-module.exports = { createUpdater, unzip };
+module.exports = { createUpdater, unzip, crc32, compileProblems };
