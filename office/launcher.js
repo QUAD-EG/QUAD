@@ -28,6 +28,7 @@ const SERVER_LOG = path.join(__dirname, 'data', 'server.log');
 // Visible error: a message box (no console exists), plus the details in office/data/launcher.log.
 function fatal(text) {
   log('FATAL ' + text);
+  try { fs.writeFileSync(path.join(path.dirname(DATA_LOG), 'launcher-error.log'), new Date().toISOString() + '\n' + String(text) + '\n'); } catch (_) { /* best effort */ }
   try {
     const f = path.join(os.tmpdir(), 'quad-error.vbs');
     fs.writeFileSync(f, 'MsgBox "' + String(text).replace(/"/g, "'").replace(/\r?\n/g, '" & vbCrLf & "') + '", 16, "QUAD"');
@@ -253,11 +254,13 @@ function getJson(url, timeoutMs) {
 // Only kill a listener that is this office's server. No PowerShell: ask the server itself (/api/whoami reports its pid),
 // and for an older server without that route accept a node.exe listener that still answers the QUAD /api/agents probe.
 async function isOurServer(pid) {
-  const who = await probe(`${BASE_URL}/api/whoami`, 800);
+  // NOTE: probe() only says "something answered"; JSON bodies need getJson().
+  const who = await getJson(`${BASE_URL}/api/whoami`, 1000);
   if (who && who.app === 'quad-office') return Number(who.pid) === Number(pid);
-  const r = spawnSync('tasklist', ['/FI', `PID eq ${Number(pid)}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-  if (!/^"node(\.exe)?"/i.test(String(r.stdout || '').trim())) return false;
-  return Array.isArray(await probe(PROBE_URL, 800));
+  // Older servers have no /api/whoami: whatever listens on our port and answers the QUAD routes is the old office server.
+  const ver = await getJson(`${BASE_URL}/api/version`, 1000);
+  if (ver && typeof ver.build === 'string') return true;
+  return Array.isArray(await getJson(PROBE_URL, 1000));
 }
 
 async function freePort() {
@@ -307,6 +310,23 @@ async function main() {
   }
 
   startServer();
+  // A stale server can still hold the port: our new child then dies at once (EADDRINUSE) while the OLD one answers the probe.
+  await sleep(1200);
+  const rv = serverExited ? await getJson(`${BASE_URL}/api/version`, 1000) : null;
+  if (serverExited && !(rv && rv.build === expectedBuild() && (!expectedCode() || rv.code === expectedCode()))) {
+    log('new server exited at once (port busy?); freeing the port and retrying once');
+    serverExited = false;
+    await freePort();
+    startServer();
+    await sleep(1200);
+    if (serverExited) {
+      let tail = '';
+      try { tail = fs.readFileSync(SERVER_LOG, 'utf8').slice(-600); } catch (_) { /* none */ }
+      fatal('The office server could not start (port ' + PORT + ' is held by another program).\nSee office\\data\\server.log\n\n' + tail);
+      await shutdown(1);
+      return;
+    }
+  }
   if (!(await waitReady())) {
     if (serverExited && await probe(PROBE_URL, 1000)) {
       // Another launcher started at the same moment and owns the server: just open a window.
