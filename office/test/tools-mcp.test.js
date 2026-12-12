@@ -83,7 +83,7 @@ test('server: tools routes (local only writes) and the screenshot route', async 
   fs.writeFileSync(path.join(root, 'projects', 'P-001', 'secret.png'), 'SECRET');
   try { fs.symlinkSync(path.join(root, 'projects', 'P-001', 'secret.png'), path.join(shots, 'link.png')); } catch { /* no symlinks (windows without rights) */ }
   const port = await freePort();
-  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, QUAD_NO_TUNNEL: '1' } });
+  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, QUAD_NO_TUNNEL: '1', QUAD_ALLOW_PLAIN_TOKENS: '1' } });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   t.after(() => { child.kill(); });
   for (let i = 0; i < 100 && !/Serving on/.test(log) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
