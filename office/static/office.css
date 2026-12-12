@@ -247,6 +247,8 @@ section[hidden]{display:none!important}
 #tab-providers .pv-badge { padding: 2px 8px; border-radius: 10px; background: #374151; color: #e5e7eb; font-size: .85rem; }
 #tab-providers .pv-badge.on { background: #166534; }
 #tab-providers .pv-note { font-size: .8rem; color: #fbbf24; }
+#tab-providers .pv-savebar { position: sticky; top: 0; z-index: 2; padding: 4px 0; }
+#tab-providers .pv-test { font-size: .8rem; padding: 2px 8px; }
 #tab-providers .pv-msg { min-height: 1.4em; margin: 6px 0; }
 #tab-providers .pv-msg.err { color: #f87171; }
 #tab-providers input, #tab-providers select, #tab-providers button { font: inherit; padding: 6px 10px; border-radius: 6px; }
