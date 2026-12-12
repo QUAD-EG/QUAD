@@ -571,6 +571,7 @@ const telegram = require('./telegram.js').createTelegram({ dataDir: DATA });
 const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS });
 const deliver = require('./deliver.js');
 process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { preview.stop(); } catch { /* best effort */ } process.exit(0); });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {

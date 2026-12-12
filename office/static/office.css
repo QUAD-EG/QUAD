@@ -366,3 +366,4 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .pj-pv .pj-link{display:inline-block;padding:4px 12px;border-radius:10px;background:var(--fld2);color:var(--t1);border:1px solid var(--line);text-decoration:none;font-size:.9rem}
 .pj-pv .pj-link:hover{background:rgba(255,255,255,.12)}
 .pj-pv .pj-exp{color:var(--t2);font-size:.85rem}
+#tab-providers .tg-card input[type=password]{min-width:260px}

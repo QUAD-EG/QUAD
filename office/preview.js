@@ -60,6 +60,7 @@ function createPreview({ projectsDir, idleMs = IDLE_MS, env = process.env, start
         if (!f.startsWith(ws + path.sep)) throw new Error('out');
         const base = path.basename(f).toLowerCase();
         if (base.startsWith('.env') || base === 'stage.json' || base === 'log.md') throw new Error('hidden');
+        if (path.relative(ws, f).split(path.sep).some((x) => ['node_modules', '.git', 'intake', 'finance'].includes(x.toLowerCase()))) throw new Error('hidden');
       } catch { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('not found'); }
       const body = fs.readFileSync(f);
       res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Length': body.length });

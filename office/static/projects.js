@@ -205,7 +205,7 @@
   var pvMsg = {};
   function extra(p) {
     var base = '/api/projects/' + encodeURIComponent(p.id), box = el('div', { 'class': 'pj-pv' }), out = el('small', { role: 'status', text: pvMsg[p.id] || '' });
-    function note(t) { pvMsg[p.id] = t; out.textContent = t; }
+    function note(t) { pvMsg[p.id] = t; out.textContent = t; loadProjects(); }
     var pv = el('button', { type: 'button', text: 'معاينة التطبيق' }), link = el('a', { 'class': 'pj-link', target: '_blank', rel: 'noopener noreferrer', text: 'افتح المعاينة' });
     link.hidden = true;
     function show(url) { var u = safeUrl(url); if (u && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(u)) { link.href = u; link.hidden = false; } }
