@@ -22,7 +22,7 @@ function mock(handler) {
 }
 
 test('validates token and chat id, masks the token, never returns it', () => {
-  const dir = tmp('quad-tg-'); const tg = createTelegram({ dataDir: dir });
+  const dir = tmp('quad-tg-'); const tg = createTelegram({ dataDir: dir, allowPlainFallback: true });
   assert.strictEqual(tg.configure({ token: 'bad', chatId: '12345' }).ok, false);
   assert.strictEqual(tg.configure({ token: TOKEN, chatId: 'abc' }).ok, false);
   assert.strictEqual(tg.configure({ chatId: '12345' }).ok, false, 'token required first time');
@@ -42,7 +42,7 @@ test('validates token and chat id, masks the token, never returns it', () => {
 
 test('send posts to the bot API, caps text at 3500, and errors never contain the token', async () => {
   const m = await mock(); const dir = tmp('quad-tg-');
-  const tg = createTelegram({ dataDir: dir, opts: { baseUrl: m.base } });
+  const tg = createTelegram({ dataDir: dir, allowPlainFallback: true, opts: { baseUrl: m.base } });
   assert.ok(tg.configure({ token: TOKEN, chatId: '12345' }).ok);
   const r = await tg.send('x'.repeat(9000));
   assert.ok(r.ok);
@@ -52,12 +52,12 @@ test('send posts to the bot API, caps text at 3500, and errors never contain the
   const dead = await tg.send('hi'); assert.strictEqual(dead.ok, false);
   assert.ok(!JSON.stringify(dead).includes('AAEhBP0av18'));
   const m2 = await mock((rq, rs) => { rs.writeHead(401, { 'Content-Type': 'application/json' }); rs.end('{"ok":false,"description":"Unauthorized"}'); });
-  const tg2 = createTelegram({ dataDir: tmp('quad-tg-'), opts: { baseUrl: m2.base } }); tg2.configure({ token: TOKEN, chatId: '12345' });
+  const tg2 = createTelegram({ dataDir: tmp('quad-tg-'), allowPlainFallback: true, opts: { baseUrl: m2.base } }); tg2.configure({ token: TOKEN, chatId: '12345' });
   const bad = await tg2.send('hi'); assert.deepStrictEqual([bad.ok, bad.err], [false, 'Unauthorized']); m2.srv.close();
 });
 
 test('notifyEvent formats Arabic alerts, honours event switches and never throws', async () => {
-  const m = await mock(); const tg = createTelegram({ dataDir: tmp('quad-tg-'), opts: { baseUrl: m.base } });
+  const m = await mock(); const tg = createTelegram({ dataDir: tmp('quad-tg-'), allowPlainFallback: true, opts: { baseUrl: m.base } });
   assert.strictEqual((await tg.notifyEvent({ event: 'done', projectId: 'P-001' })).ok, false, 'disabled before config');
   tg.configure({ token: TOKEN, chatId: '12345', events: { fail: false } });
   await tg.notifyEvent({ event: 'approval', projectId: 'P-001', title: 'عيادة', stage: 'finance', reason: 'عرض السعر min_price 5000 جاهز' });
@@ -95,7 +95,7 @@ async function startServer(t, env = {}) {
   fs.writeFileSync(path.join(off, 'static', 'index.html'), '<!doctype html><title>stub</title>');
   fs.mkdirSync(path.join(root, 'company')); fs.writeFileSync(path.join(root, 'company', 'pricing.json'), '{}');
   const port = await new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, QUAD_NO_TUNNEL: '1', ...env } });
+  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, QUAD_NO_TUNNEL: '1', QUAD_ALLOW_PLAIN_TOKENS: '1', ...env } });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   t.after(() => child.kill());
   for (let i = 0; i < 100 && !/Serving on/.test(log); i++) await new Promise((r) => setTimeout(r, 50));

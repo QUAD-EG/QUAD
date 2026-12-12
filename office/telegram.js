@@ -19,11 +19,11 @@ const TIMEOUT_MS = 5000;
 function maskToken(t) { return t ? t.split(':')[0].slice(0, 3) + '••••' + t.slice(-4) : ''; }
 const clean = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
-function createTelegram({ dataDir, platform = process.platform, exec, opts = {} } = {}) {
+function createTelegram({ dataDir, platform = process.platform, exec, allowPlainFallback = false, opts = {} } = {}) {
   if (!dataDir) throw new Error('dataDir required');
   const tokenFile = path.join(dataDir, 'telegram-token');
   const cfgFile = path.join(dataDir, 'telegram.json');
-  const store = createTokenStore(exec ? { file: tokenFile, platform, exec } : { file: tokenFile, platform });
+  const store = createTokenStore(exec ? { file: tokenFile, platform, exec, allowPlainFallback } : { file: tokenFile, platform, allowPlainFallback });
   // baseUrl override exists for unit tests (local mock server); server.js never passes it.
   const base = new URL(opts.baseUrl || 'https://api.telegram.org');
   const lib = base.protocol === 'http:' ? http : https;
