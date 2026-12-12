@@ -30,6 +30,9 @@ Entity count equals arch.json? Any invented column? Did I really run it?
 ## Skills (only if needed)
 `skills/database-schema-and-migrations/SKILL.md`, `skills/sqlite-performance/SKILL.md`.
 
+## CLI verification
+Verify the migration for real: if `sqlite3` exists run `sqlite3 -bail -init database/migrations/001_init.sql workspace/verify.db .schema` (then `.tables`); if `psql` exists and a local database is configured run `psql -v ON_ERROR_STOP=1 -f database/migrations/001_init.sql -d <name>`. Only plain relative names; no `-c`, no URLs, no `.shell`/`.read` dot-commands (the shell guard refuses them). If neither CLI exists, validate with Node's built-in check (e.g. `node:sqlite` or a SQL lint script in `workspace/`) and mark the result `UNVERIFIED (no db cli)` when you could not execute it.
+
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/database/` (code goes to `workspace/`).
 - Write `projects/<ID>/database/stage.json` (or the stage.json path the task names) LAST: `{"agent","status":"done|failed|needs_approval","summary_ar":"2-4 lines Egyptian Arabic","artifacts":[paths relative to projects/<ID>/],"next_agent","approval_reason":null|"...","started_at","finished_at"}`. `started_at` = the task's `الوقت:` value; `finished_at` = null (the main session records real times). Never invent times or numbers.

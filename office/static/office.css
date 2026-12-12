@@ -367,3 +367,10 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .pj-pv .pj-link:hover{background:rgba(255,255,255,.12)}
 .pj-pv .pj-exp{color:var(--t2);font-size:.85rem}
 #tab-providers .tg-card input[type=password]{min-width:260px}
+
+/* chat code highlighting (dark glass) */
+.tok-kw{color:#c4b5fd;font-weight:600}.tok-str{color:#86efac}.tok-com{color:#94a3b8;font-style:italic}.tok-num{color:#fcd34d}
+#tab-providers .tl-card{margin-top:18px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#ffffff0d;backdrop-filter:blur(8px)}
+#tab-providers .tl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+#tab-providers .tl-name{font-weight:600}
+.pj-shots{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.pj-shots img{height:64px;width:auto;border-radius:6px;border:1px solid var(--line);background:#0b1020;cursor:zoom-in}

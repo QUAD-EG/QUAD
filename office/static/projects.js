@@ -232,6 +232,18 @@
     return box;
   }
 
+  function shots(p) {
+    var box = el('div', { 'class': 'pj-shots', 'aria-label': 'لقطات اختبار الـ QA' });
+    fetch('/api/projects/' + encodeURIComponent(p.id) + '/screenshots', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : { files: [] }; }).then(function (j) {
+      (j.files || []).slice(0, 12).forEach(function (f) {
+        var u = '/api/projects/' + encodeURIComponent(p.id) + '/screenshot/' + encodeURIComponent(f);
+        var a = el('a', { href: u, target: '_blank', rel: 'noopener', title: f }), im = el('img', { src: u, alt: 'لقطة QA: ' + f, loading: 'lazy' });
+        a.appendChild(im); box.appendChild(a);
+      });
+      if (!box.firstChild) box.hidden = true;
+    }, function () { box.hidden = true; });
+    return box;
+  }
   function loadProjects() {
     var box = $('#pjList');
     if (loadingProjects) return;
@@ -246,7 +258,7 @@
         var card = el('article', { 'class': 'pj-card', 'aria-label': 'مشروع ' + p.id }, [
           el('div', { 'class': 'row' }, [el('strong', { text: p.id + (p.title ? ' - ' + p.title : '') }),
             el('span', { 'class': 'pj-state' + (wait ? ' st-wait' : ''), text: STATE[p.state] || p.state || '-' })]),
-          el('div', { 'class': 'pj-cur', text: 'المرحلة الحالية: ' + (nameOf(p.current_stage) || '-') }), statusLine(p), strip(p)]);
+          el('div', { 'class': 'pj-cur', text: 'المرحلة الحالية: ' + (nameOf(p.current_stage) || '-') }), statusLine(p), strip(p)].concat(p.stages && p.stages.qa ? [shots(p)] : []));
         if (wait) {
           card.appendChild(el('strong', { 'class': 'pj-need', text: 'محتاج موافقتك' + (p.pending ? ': ' + nameOf(p.pending.stage) : '') }));
           if (p.pending) card.appendChild(pendingBlock(p));

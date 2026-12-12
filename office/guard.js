@@ -32,7 +32,7 @@ function checkBash(cmd, env) {
   if (/(^|[\s;&|<>('"=:])\.\.([\\/\s;&|<>)'"]|$)/.test(cmd)) return 'shell commands must stay inside the project folder (no ..)';
   if (/(^|[\s;&|<>('"=])(\/|\\|~|[A-Za-z]:[\\/])/.test(cmd)) return 'shell commands must use relative paths inside the project folder';
   if (/[`$]/.test(cmd) || /%[A-Za-z_]+%/.test(cmd)) return 'variables and command substitution are not allowed in shell commands';
-  if (env.QUAD_GUARD_SHELL === '1') return checkShellAllowlist(cmd);
+  if (env.QUAD_GUARD_SHELL === '1') return checkShellAllowlist(cmd, env);
   return null;
 }
 
@@ -75,13 +75,42 @@ const PIP_FLAG = /^(--no-cache-dir|-q|--quiet|-U|--upgrade|--no-deps|-r|-e|--dis
 const LOCAL_BINS = ['tsc', 'jest', 'vitest', 'eslint', 'prettier', 'tsx', 'mocha', 'playwright', 'ts-node', 'webpack', 'vite', 'next', 'nodemon'];
 // Per-segment argument rules. Flags are matched against allowlists (abbreviations, glued values and combined short flags
 // cannot slip through), and any token that starts with / \ ~ or a drive letter once its flag prefix is stripped is an outside path.
-function checkSegmentArgs(seg, word, BAD) {
+function checkSegmentArgs(seg, word, BAD, env = {}) {
   const toks = seg.split(' '), cmd = toks[0];
   for (let i = 1; i < toks.length; i++) {
     const t = toks[i], r = t.replace(/^-{1,2}[\w-]*=?/, '').replace(/^@/, '');
     if (/^([\\/~]|[A-Za-z]:)/.test(r) || /@[\\/~]/.test(t)) return 'shell commands must use relative paths inside the project folder';
     if (/[A-Za-z]:([\\/]|$)/.test(t)) return 'shell commands must use relative paths inside the project folder'; // drive letter glued to a short flag (-tC:/x)
     if (/NUL_/.test(t) && !(/^[0-9]?>>?NUL_$/.test(t) || (t === 'NUL_' && /^[0-9]?>>?$/.test(toks[i - 1] || '')))) return 'only redirecting to /dev/null is allowed';
+  }
+  // Database CLIs: sqlite3 takes only a relative db path + safe flags/dot-commands, psql only -f <relative file>/-d <name> and safe flags (no -c, no hosts, no urls).
+  if (cmd === 'sqlite3') {
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i];
+      if (t === '-init') { if (!/^[\w][\w./-]*$/.test(toks[i + 1] || '')) return 'sqlite3 -init needs a relative file'; i++; continue; }
+      if (/^-(readonly|bail|batch|echo|header|column|version|line|list|csv)$/.test(t)) continue;
+      if (/^\.(schema|tables|indexes|indices|dbinfo|quit|exit|help)$/.test(t)) continue;
+      if (/^(:memory:|[\w][\w./-]*)$/.test(t)) continue;
+      return 'that sqlite3 argument is not allowed (no -cmd, no shell/read/output dot-commands)';
+    }
+    return null;
+  }
+  if (cmd === 'psql') {
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i];
+      if (t === '-f' || t === '-d') { if (!/^[\w][\w./-]*$/.test(toks[i + 1] || '')) return 'psql ' + t + ' needs a plain relative name'; i++; continue; }
+      if (/^(--version|-V|-X|-q|-1|-t|-A|--no-psqlrc|--quiet)$/.test(t)) continue;
+      if (t === '-v') { if (!/^ON_ERROR_STOP=1$/.test(toks[i + 1] || '')) return 'psql -v only supports ON_ERROR_STOP=1'; i++; continue; }
+      return 'that psql option is not allowed (use -f <file>; no -c, hosts or urls)';
+    }
+    return null;
+  }
+  // Private client repo: only for devops after the owner's approval (QUAD_GUARD_GH=1 is set by the office only then).
+  if (cmd === 'gh' || (cmd === 'git' && /^git (init|add|-c)\b/.test(seg))) {
+    if (env.QUAD_GUARD_GH !== '1') return 'creating a repo is not allowed without the owner\'s approval';
+    if (/^gh repo create [A-Za-z0-9][A-Za-z0-9._-]{0,99} --private --source=(\.|deliverable) --push$/.test(seg)) return null;
+    if (/^git init$/.test(seg) || /^git add \.$/.test(seg) || /^git -c user\.name=QUAD -c user\.email=quad@local commit -m [\w-]+$/.test(seg)) return null;
+    return 'only: git init, git add ., git -c user.name=QUAD -c user.email=quad@local commit -m <word>, gh repo create <name> --private --source=deliverable --push';
   }
   if (/(^|\s)(deploy|publish\w*|release|--user|--index-url|--extra-index-url|--location|--userconfig|--globalconfig|--settings|--global-settings|--script-shell|http\.server|smtplib)(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
   if (/^(pip3?|mvn|mvnw)$/.test(cmd) && /(^|\s)--target(\s|=|$)/.test(seg)) return 'that option is not allowed for shell employees';
@@ -127,7 +156,7 @@ function checkSegmentArgs(seg, word, BAD) {
 // Strict allowlist for shell employees (QUAD_GUARD_SHELL=1): every &&, ||, ;, | segment must start with a SAFE command
 // (office/shellrules.js) and none with a BAD one. No quotes, backslashes, globs, brackets, subshells or ".." anywhere, so
 // obfuscation (c""url, .[.], pric*) and escapes cannot reach a different command or path.
-function checkShellAllowlist(cmd) {
+function checkShellAllowlist(cmd, env = {}) {
   const { SAFE, BAD } = require('./shellrules.js');
   const c = cmd.replace(/\/dev\/null(?![\w.\/-])/g, 'NUL_');
   if (/['"\\*?\[\]()<>{}\n\r]/.test(c.replace(/2>&1|[0-9]?>>?\s*NUL_/g, ' '))) return 'quotes, backslashes, globs, brackets, subshells and redirects are not allowed in shell commands';
@@ -142,7 +171,7 @@ function checkShellAllowlist(cmd) {
     // a project virtualenv's own python/pip/pytest (python3 -m venv .venv) is judged as the plain command, so the same rules apply
     seg = seg.replace(/^\.?venv\/(bin|Scripts)\/(python3?|pip3?|pytest)(\.exe)?(?=\s|$)/, '$2');
     if (BAD.some((x) => word(seg, x.trim())) || !SAFE.some((x) => word(seg, x))) return 'command not allowed for this employee: ' + seg.split(' ')[0];
-    const why = checkSegmentArgs(seg, word, BAD); if (why) return why;
+    const why = checkSegmentArgs(seg, word, BAD, env); if (why) return why;
   }
   return null;
 }

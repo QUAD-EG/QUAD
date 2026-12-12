@@ -572,6 +572,8 @@ const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS })
 const deliver = require('./deliver.js');
 process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { preview.stop(); } catch { /* best effort */ } process.exit(0); });
+const SHOT_RE = /^[\w][\w.-]{0,100}\.png$/i;
+const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
@@ -587,7 +589,7 @@ async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, js
   return { ok: true, text: r.text, tokens: r.tokens };
 }
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null } = {}) {
+function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
@@ -603,7 +605,7 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
@@ -611,15 +613,18 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     const allowed = write ? 'Read,Write,Edit,Glob,Grep' + (selfImprove ? ',' + SI_SH : shell ? ',' + SAFE_SH : '') + (web ? ',WebSearch,WebFetch' : '') : tools;
     let denied = write ? (selfImprove ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : shell ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : 'Bash,PowerShell,NotebookEdit,Agent,Task') : 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Task';
     if (!secret) denied += ',Read(**/pricing-internal.json),Edit(**/pricing-internal.json)';
-    const args = ['-p', '--model', MODELS.includes(model) ? model : 'haiku', '--allowedTools', allowed, '--disallowedTools', denied,
-      '--permission-mode', 'dontAsk', '--strict-mcp-config',
-      '--settings', guard ? guardSettings() : path.join(__dirname, 'chat-settings.json'), '--max-turns', String(maxTurns), '--output-format', onDelta ? 'stream-json' : json ? 'json' : 'text'].concat(onDelta ? ['--verbose', '--include-partial-messages'] : []);
+    // Project-scoped MCP (office/data/mcp-<role>.json): only for the role's enabled servers, never global config; employees only.
+    let mcp = null; if (role && guard && !selfImprove && !secret) { try { mcp = mcpReg.configFor(role); } catch { mcp = null; } }
+    const allowedAll = mcp ? allowed + ',' + mcp.names.map((n) => 'mcp__' + n).join(',') : allowed;
+    const args = ['-p', '--model', MODELS.includes(model) ? model : 'haiku', '--allowedTools', allowedAll, '--disallowedTools', denied,
+      '--permission-mode', 'dontAsk', '--strict-mcp-config'].concat(mcp ? ['--mcp-config', mcp.file] : []).concat([
+      '--settings', guard ? guardSettings() : path.join(__dirname, 'chat-settings.json'), '--max-turns', String(maxTurns), '--output-format', onDelta ? 'stream-json' : json ? 'json' : 'text']).concat(onDelta ? ['--verbose', '--include-partial-messages'] : []);
     const cmd = /\.cmd$/i.test(bin);
     let child;
     try {
       child = require('child_process').spawn(cmd ? (process.env.ComSpec || 'cmd.exe') : bin,
         cmd ? ['/d', '/s', '/c', '""' + bin + '" ' + args.map((a) => (/[\s,]/.test(a) ? '"' + a + '"' : a)).join(' ') + '"'] : args,
-        { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+        { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '', QUAD_GUARD_GH: gh && shell && !secret && !selfImprove ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { return resolve({ ok: false, err: e.message }); }
     let out = '', errOut = '', done = false;
     const end = (r) => { if (!done) { done = true; resolve(r); } };
@@ -696,6 +701,7 @@ const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
   pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
   runAgent: (prompt, o) => runOnce(prompt, Object.assign({}, o, { write: true, json: true })),
+  ghEnabled: () => { try { return mcpReg.toggles().ghClientRepo === true; } catch { return false; } },
 });
 
 // Daily routine and monthly report run inside the office (drafts only, written under company/).
@@ -908,6 +914,22 @@ function handle(req, res) {
     return send(res, 404, { errors: ['not found'] });
   }
 
+  if (urlPath === '/api/tools/status' || urlPath === '/api/tools/config' || urlPath === '/api/tools/figma-token') {
+    const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
+    if (method === 'GET' && urlPath === '/api/tools/status') return mcpReg.status().then((v) => out(200, v), () => out(500, { errors: ['status failed'] }));
+    if (isRemoteReq) return out(403, { errors: ['local only'] });
+    if (method === 'POST' && urlPath === '/api/tools/config') return readBody(req, res, (d) => {
+      const body = isObj(d) ? d : {};
+      if (Object.prototype.hasOwnProperty.call(body, 'figmaToken')) {
+        const t = mcpReg.setFigmaToken(body.figmaToken); if (!t.ok) return out(400, { ok: false, errors: [t.error] });
+      }
+      const tg = {}; for (const k of Object.keys(body)) if (k !== 'figmaToken') tg[k] = body[k];
+      const r = mcpReg.setToggles(tg); if (!r.ok) return out(400, { ok: false, errors: [r.error] });
+      return mcpReg.status().then((v) => out(200, Object.assign({ ok: true }, v)));
+    });
+    if (method === 'DELETE' && urlPath === '/api/tools/figma-token') { const r = mcpReg.deleteFigmaToken(); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }
+    return out(404, { errors: ['not found'] });
+  }
   if (urlPath === '/api/providers' || urlPath.startsWith('/api/providers/')) {
     const noStore = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     const out = (code, body) => send(res, code, body, undefined, noStore);
@@ -987,6 +1009,19 @@ function handle(req, res) {
     if (urlPath === '/api/agents') return send(res, 200, agents());
     if (urlPath === '/api/projects') return send(res, 200, projects());
     { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
+    { const sm = /^\/api\/projects\/(P-\d+)\/screenshots$/.exec(urlPath);
+      if (sm) { let l = []; try { l = fs.readdirSync(path.join(PROJECTS, sm[1], 'qa', 'screenshots')).filter((f) => SHOT_RE.test(f)).sort().slice(0, 60); } catch { /* none */ } return send(res, 200, { files: l }); } }
+    { const sm = /^\/api\/projects\/(P-\d+)\/screenshot\/([^/]+)$/.exec(urlPath);
+      if (sm) {
+        let f; try { f = decodeURIComponent(sm[2]); } catch { f = ''; }
+        if (!SHOT_RE.test(f)) return send(res, 400, { errors: ['bad file'] });
+        const base = path.join(PROJECTS, sm[1], 'qa', 'screenshots');
+        try {
+          const real = fs.realpathSync(path.join(base, f));
+          if (!real.startsWith(fs.realpathSync(base) + path.sep) || !fs.statSync(real).isFile()) return send(res, 404, { errors: ['not found'] });
+          return send(res, 200, fs.readFileSync(real), 'image/png', { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        } catch { return send(res, 404, { errors: ['not found'] }); }
+      } }
     { const fm = /^\/api\/projects\/(P-\d+)\/file$/.exec(urlPath);
       if (fm) {
         const rel = (query.split('&').find((x) => x.startsWith('path=')) || '').slice(5);

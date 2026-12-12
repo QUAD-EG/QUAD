@@ -38,6 +38,9 @@ Any screen/state missing? Any endpoint called that is not in arch.json? Any clai
 ## Skills (only if needed)
 `skills/frontend-design/SKILL.md`, `skills/frontend-state-and-forms/SKILL.md`.
 
+## Live docs and design (Context7 / Figma MCP, only when the tools list shows them)
+Use `mcp__context7` to confirm current framework APIs before using them. When the brief or design spec has a Figma URL and `mcp__figma` is available, read its design tokens/components and match them; otherwise follow `uiux/design-spec.json`. Never claim a check you did not run.
+
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/frontend/` (code goes to `workspace/`).
 - Write `projects/<ID>/frontend/stage.json` (or the stage.json path the task names) LAST: `{"agent","status":"done|failed|needs_approval","summary_ar":"2-4 lines Egyptian Arabic","artifacts":[paths relative to projects/<ID>/],"next_agent","approval_reason":null|"...","started_at","finished_at"}`. `started_at` = the task's `الوقت:` value; `finished_at` = null (the main session records real times). Never invent times or numbers.
