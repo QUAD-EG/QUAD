@@ -130,12 +130,16 @@ export function buildWorld(scene) {
   sky.position.set(0, 20, zb - 90); root.add(sky); gl.userData.win = true;
   // 3D city skyline: one InstancedMesh of low-poly towers at varied depths (real parallax when orbiting)
   {
-    const N = phone ? 60 : 76, bm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
+    const N = phone ? 60 : 76, wc = cvs(64, 128), wg = wc.getContext('2d');
+    wg.fillStyle = '#9aa4b2'; wg.fillRect(0, 0, 64, 128);
+    for (let y = 4; y < 124; y += 8) for (let x = 4; x < 60; x += 8) { wg.fillStyle = rnd() > 0.35 ? '#2b3a4f' : '#f3d9a0'; wg.fillRect(x, y, 5, 5); }
+    const wt = new THREE.CanvasTexture(wc); wt.colorSpace = THREE.SRGBColorSpace;
+    const bm = new THREE.MeshStandardMaterial({ color: 0xffffff, map: wt, emissive: 0xffe2a8, emissiveMap: wt, emissiveIntensity: 0.12, roughness: 0.85, metalness: 0 });
     const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bm, N), dm = new THREE.Object3D(), cc = new THREE.Color();
     for (let i = 0; i < N; i++) {
       const w = 3 + rnd() * 6, d = 3 + rnd() * 6, h = 6 + Math.pow(rnd(), 1.8) * 24, x = -90 + (i / N) * 180 + (rnd() - .5) * 4, z = zb - 16 - rnd() * 70;
       dm.position.set(x, h / 2 - 1, z); dm.scale.set(w, h, d); dm.updateMatrix(); city.setMatrixAt(i, dm.matrix);
-      cc.setHSL(0.58 + rnd() * 0.05, 0.14 + rnd() * 0.12, 0.2 + rnd() * 0.2); city.setColorAt(i, cc);
+      cc.setHSL(0.58 + rnd() * 0.05, 0.14 + rnd() * 0.12, 0.3 + rnd() * 0.3); city.setColorAt(i, cc);
     }
     city.instanceMatrix.needsUpdate = true; city.instanceColor.needsUpdate = true; root.add(city);
   }
