@@ -1095,7 +1095,7 @@ function handle(req, res) {
     if (urlPath === '/api/test-runs') return send(res, 200, testRuns.list());
     if (urlPath.startsWith('/api/builds/')) { const bd = builds.read(urlPath.slice('/api/builds/'.length)); return send(res, 200, bd || { plan_id: urlPath.slice('/api/builds/'.length), status: 'none', steps: [] }); }
     if (urlPath === '/api/tasks') { const pid = new URLSearchParams(query).get('plan'); return send(res, 200, plans.listTasks(pid && /^[0-9a-z]+$/.test(pid) ? pid : null)); }
-    if (urlPath === '/api/version') return send(res, 200, { build: BUILD });
+    if (urlPath === '/api/version') return send(res, 200, { build: BUILD, code: CODE_STAMP });
     if (urlPath === '/api/claude') { const p = findClaude(); return send(res, 200, { available: Boolean(p), path: p }); }
     if (urlPath === '/api/claude/status') return auth.status(query.includes('force=1')).then((v) => send(res, 200, v));
     if (urlPath === '/api/claude/login') return send(res, 200, auth.poll());
@@ -1340,7 +1340,7 @@ function parsePort(argv, env) {
 
 try { pcalc.ensureInternal(PRICING_INTERNAL, PRICING_INTERNAL.replace(/\.json$/, '.example.json')); } catch (e) { logClaude('pricing internal seed: ' + e.message); }
 try { pcalc.migrate(PRICING, PRICING_INTERNAL, PRICING_DEFAULTS, writeAtomic); } catch (e) { logClaude('pricing migrate: ' + e.message); }
-const BUILD = 'remote-2026-12-10-1'; // launcher compares this with its own copy and replaces an older server
+const BUILD = 'remote-2026-12-12-1'; // launcher compares this with its own copy and replaces an older server
 const port = parsePort(process.argv.slice(2), process.env);
 remote.setPort(port);
 http.createServer((req, res) => {
@@ -1359,6 +1359,12 @@ function quit(code) {
   setTimeout(done, 4000).unref();
   Promise.resolve().then(() => remote.ts.stop()).catch(() => {}).then(done);
 }
+// The code on disk changed under this process (update, manual sync): restart through the launcher once idle so the new code really runs.
+const buildId = require('./buildid.js');
+const CODE_STAMP = buildId.codeStamp(__dirname);
+setInterval(() => {
+  try { if (launcherAlive() && buildId.codeStamp(__dirname) !== CODE_STAMP && !anyWork()) { logClaude('code changed on disk; restarting'); quit(75); } } catch { /* retry next minute */ }
+}, 60000).unref();
 setInterval(() => {
   // Closing the window ends everything: server, port, tunnel and Tailscale serving.
   if (pinged && Date.now() - lastPing > 150000) {

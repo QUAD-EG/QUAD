@@ -179,6 +179,8 @@ function expectedBuild() {
   try { return /const BUILD = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8'))[1]; } catch (_) { return null; }
 }
 
+function expectedCode() { try { return require('./buildid.js').codeStamp(__dirname); } catch (_) { return null; } }
+
 // Open the app window; if no page pings the server within 10s (Edge handed off to a hidden/stale instance), open the default browser instead.
 async function openWindow(exe) {
   const before = (await getJson(`${BASE_URL}/api/active`, 1500) || {}).loads || 0;
@@ -283,13 +285,16 @@ async function main() {
   if (await probe(PROBE_URL, 1000)) {
     const running = await getJson(`${BASE_URL}/api/version`, 1000);
     const want = expectedBuild();
-    if (want && running && running.build === want) {
+    const wantCode = expectedCode();
+    if (want && running && running.build === want && (!wantCode || running.code === wantCode)) {
       log('server already running with this build; opening window');
       await openWindow(exe);
       await watchWindowThenStop();
       return;
     }
-    if (await shouldKeepServer()) {
+    // Same build label but different code = an update landed: only a running job keeps the old server (a phone session just reconnects).
+    const codeOnly = want && running && running.build === want;
+    if (codeOnly ? await busy() : await shouldKeepServer()) {
       log(`running server build=${running ? running.build : 'none'} differs from ${want}, but a job or phone session is active; keeping it`);
       await openWindow(exe);
       await watchWindowThenStop();
@@ -354,4 +359,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { shouldKeepServer, busy, remoteOn, watchWindowThenStop, main, BASE_URL, PORT };
+module.exports = { expectedCode, shouldKeepServer, busy, remoteOn, watchWindowThenStop, main, BASE_URL, PORT };

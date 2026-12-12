@@ -94,7 +94,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   function setKey(apiKey) {
     const k = cleanKey(apiKey);
     if (!k) return { ok: false, error: 'مفتاح غير صالح' };
-    try { store.save(k); } catch (_) { return { ok: false, error: 'تعذر حفظ المفتاح' }; }
+    try { store.save(k); } catch (e) { return { ok: false, error: 'تعذر حفظ المفتاح: ' + ((e && (e.code || e.message)) || 'سبب غير معروف') + (e && e.path ? ' (' + e.path + ')' : '') }; }
     return { ok: true, maskedKey: maskKey(k) };
   }
   function deleteKey() {
