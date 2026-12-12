@@ -338,3 +338,12 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .win-body,.chat-list,#dock,.tbl{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
 #dock{scrollbar-width:none}
 @media(max-width:760px){.win{border-radius:0 0 14px 14px}#dock{border-radius:14px 14px 0 0}}
+/* pricing tables: never clip cell values; scroll sideways inside the window */
+.tbl{max-width:100%;-webkit-overflow-scrolling:touch}
+.tbl table{width:max-content;min-width:100%}
+.tbl td input[type=text]{min-width:170px;text-overflow:ellipsis}
+.tbl td.num input[type=text]{min-width:110px;text-align:end;font-variant-numeric:tabular-nums}
+.tbl td,.tbl th{padding:6px 8px}
+.tbl td:has(button){white-space:nowrap}
+.tbl.calc-out,.calc .tbl{overflow-x:auto}
+.calc .tbl td{white-space:normal;overflow-wrap:anywhere}
