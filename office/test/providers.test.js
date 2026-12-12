@@ -165,7 +165,7 @@ test('HTTP: key lifecycle, masking, validation and persistence', async (t) => {
   assert.equal(s.status, 200); assert.equal(JSON.parse(s.body).maskedKey, 'nvapi-••••1234'); assert.ok(!s.body.includes('SECRETKEY'));
   const g1 = await req(port, 'GET', '/api/providers');
   assert.ok(!g1.body.includes('SECRETKEY')); assert.equal(JSON.parse(g1.body).hasNvidiaKey, true);
-  assert.ok(!fs.readFileSync(path.join(root, 'office', 'data', 'nvidia-key'), 'utf8').includes('xx'), 'file exists');
+  assert.ok(!fs.readFileSync(path.join(root, 'office', 'data', 'nvidia-key'), 'utf8').includes('SECRETKEY'), 'file exists');
   const ok = await req(port, 'POST', '/api/providers/agents', { agents: { backend: { provider: 'claude', model: 'sonnet' }, manager: { provider: 'nvidia', model: NVIDIA_PRESETS[1] } } });
   assert.equal(ok.status, 200);
   assert.equal((await req(port, 'POST', '/api/providers/agents', { agents: { Bad: { provider: 'claude', model: 'haiku' } } })).status, 400);
