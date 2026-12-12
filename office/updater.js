@@ -16,15 +16,34 @@ const LIM = { entries: 20000, entry: 100 * 1024 * 1024, total: 500 * 1024 * 1024
 const SKIP = [/^projects\//, /^office\/data\//, /^office\/node-runtime\//, /^company\/pricing\.json$/, /^company\/pricing-internal\.json$/, /^\.git\//, /^\.gitignore$/];
 const REMOVED = ['.claude/skills/company', '.claude/skills/daily', '.claude/skills/hire', '.claude/skills/meeting'];
 
-function get(host, p, token, hops = 0) {
+// Antivirus / company proxies re-sign HTTPS with a root that lives only in the Windows certificate store. Node ignores that
+// store by default, so the update fails with "self-signed certificate in certificate chain". On such an error we retry once
+// trusting the OS store (plus Node's bundled roots). Certificate checking stays ON; nothing is disabled.
+const CERT_ERRS = new Set(['SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'CERT_UNTRUSTED']);
+function systemCaAgent() {
+  try {
+    const tls = require('tls');
+    if (typeof tls.getCACertificates !== 'function') return null;
+    const ca = [].concat(tls.getCACertificates('default'), tls.getCACertificates('system'));
+    return ca.length ? new https.Agent({ ca }) : null;
+  } catch { return null; }
+}
+function get(host, p, token, hops = 0, agent) {
+  return get1(host, p, token, hops, agent).catch((e) => {
+    if (agent || !e || !CERT_ERRS.has(e.code)) throw e;
+    const a = systemCaAgent(); if (!a) throw e;
+    return get1(host, p, token, hops, a);
+  });
+}
+function get1(host, p, token, hops = 0, agent) {
   return new Promise((resolve, reject) => {
     const headers = { 'User-Agent': 'quad-office', Accept: 'application/vnd.github+json' };
     if (token && host === 'api.github.com') headers.Authorization = 'Bearer ' + token;
-    const req = https.get({ host, path: p, headers }, (r) => {
+    const req = https.get({ host, path: p, headers, agent }, (r) => {
       if ([301, 302, 307].includes(r.statusCode) && r.headers.location && hops < 5) {
         r.resume(); const u = new URL(r.headers.location);
         if (!HOSTS.includes(u.hostname)) return reject(new Error('redirect'));
-        return get(u.hostname, u.pathname + u.search, token, hops + 1).then(resolve, reject);
+        return get(u.hostname, u.pathname + u.search, token, hops + 1, agent).then(resolve, reject);
       }
       if (r.statusCode !== 200) {
         r.resume();
