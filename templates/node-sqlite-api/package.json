@@ -1,0 +1,9 @@
+{
+  "name": "node-sqlite-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency Node API starter (SQLite via node:sqlite, JSON file fallback)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node --test test/app.test.js" },
+  "engines": { "node": ">=22" }
+}

@@ -305,7 +305,7 @@ function projects() {
     let title = null;
     try { title = [...readText(path.join(d, 'input', 'request.txt'))].slice(0, 80).join('') || null; } catch { /* ignore */ }
     const pa = isObj(s.pending_approval) ? pendingInfo(n, d, s.pending_approval) : null;
-    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
+    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, hasWorkspace: preview.hasWorkspace(n), stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
   });
 }
 
@@ -567,6 +567,10 @@ function agentModel(role) {
 
 // Per-agent provider (Claude Code or NVIDIA NIM). NVIDIA has no local tools: it gets the project text inlined and may return files in a ```quad-files block.
 const providers = require('./providers.js').createProviders({ dataDir: DATA });
+const telegram = require('./telegram.js').createTelegram({ dataDir: DATA });
+const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS });
+const deliver = require('./deliver.js');
+process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
@@ -689,7 +693,7 @@ const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' 
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
-  pricingFile: PRICING, agentModel, bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
+  pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
   runAgent: (prompt, o) => runOnce(prompt, Object.assign({}, o, { write: true, json: true })),
 });
 
@@ -922,6 +926,36 @@ function handle(req, res) {
     if (method === 'DELETE' && urlPath === '/api/providers/nvidia-key') { const r = providers.deleteKey(); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }
     if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testNvidia({ model: d && d.model })));
     return out(404, { errors: ['not found'] });
+  }
+  if (urlPath.startsWith('/api/telegram')) {
+    const noStore = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    const out = (code, body) => send(res, code, body, undefined, noStore);
+    if (method === 'GET' && urlPath === '/api/telegram/status') return out(200, telegram.status());
+    if (isRemoteReq) return out(403, { errors: ['local only'] });
+    if (method === 'POST' && urlPath === '/api/telegram/config') return readBody(req, res, async (d) => {
+      const r = telegram.configure(isObj(d) ? d : {});
+      if (!r.ok) return out(400, { ok: false, errors: r.errors });
+      const body = { ok: true, status: r.status };
+      if (isObj(d) && d.test === true) body.testResult = await telegram.send('✅ اختبار إشعارات QUAD شغّال');
+      return out(200, body);
+    });
+    if (method === 'DELETE' && urlPath === '/api/telegram/token') { const r = telegram.deleteToken(); return out(r.ok ? 200 : 500, r.ok ? { ok: true, status: telegram.status() } : { ok: false, errors: [r.error] }); }
+    if (method === 'POST' && urlPath === '/api/telegram/test') return telegram.send('✅ اختبار إشعارات QUAD شغّال').then((r) => out(200, r.ok ? { ok: true } : { ok: false, errors: [r.err] }));
+    return out(404, { errors: ['not found'] });
+  }
+  { const pm = /^\/api\/projects\/([^/]+)\/(preview\/(?:start|stop|status)|export)$/.exec(urlPath);
+    if (pm) {
+      const noStore = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+      const out = (code, body) => send(res, code, body, undefined, noStore);
+      if (isRemoteReq) return out(403, { errors: ['local only'] });
+      const pid = pm[1], what = pm[2];
+      if (!/^P-\d+$/.test(pid)) return out(400, { errors: ['bad project id'] });
+      if (what === 'preview/status' && method === 'GET') return out(200, Object.assign(preview.status(pid), { hasWorkspace: preview.hasWorkspace(pid) }));
+      if (what === 'preview/start' && method === 'POST') return preview.start(pid).then((r) => out(r.ok ? 200 : r.code || 400, r.ok ? r : { ok: false, errors: [r.err] }));
+      if (what === 'preview/stop' && method === 'POST') { const st = preview.status(pid); if (st.running) preview.stop(); return out(200, { ok: true, running: false }); }
+      if (what === 'export' && method === 'POST') { const r = deliver.exportDeliverable(PROJECTS, pid); return out(r.ok ? 200 : r.code || 400, r.ok ? r : { ok: false, errors: [r.err] }); }
+      return out(405, { errors: ['method not allowed'] });
+    }
   }
   if (method === 'GET') {
     if (urlPath === '/api/pricing') {

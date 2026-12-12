@@ -69,7 +69,7 @@ function createPipeline(d) {
   const POLL_MS = d.paperclipPollMs || 2000;
   const ROOT = path.dirname(PROJECTS);
   // read: this project + skills; write: only the employee's own folders; the unredacted price list only for finance
-  const guardFor = (agent, pd, write) => ({ read: [pd, path.join(ROOT, 'skills')], write: (write || WRITE_DIRS[agent] || [agent]).map((x) => path.join(pd, x)), deny: agent === 'finance' ? [] : [path.join(pd, 'input', 'pricing.json'), path.join(pd, 'input', 'pricing-internal.json'), path.join(pd, 'finance', 'owner-margin.json'), path.join(ROOT, 'company', 'pricing.json'), path.join(ROOT, 'company', 'pricing-internal.json')] });
+  const guardFor = (agent, pd, write) => ({ read: [pd, path.join(ROOT, 'skills'), path.join(ROOT, 'templates')], write: (write || WRITE_DIRS[agent] || [agent]).map((x) => path.join(pd, x)), deny: agent === 'finance' ? [] : [path.join(pd, 'input', 'pricing.json'), path.join(pd, 'input', 'pricing-internal.json'), path.join(pd, 'finance', 'owner-margin.json'), path.join(ROOT, 'company', 'pricing.json'), path.join(ROOT, 'company', 'pricing-internal.json')] });
   const running = new Set();
   const dir = (id) => path.join(PROJECTS, id);
   const idOk = (id) => typeof id === 'string' && /^P-\d{1,6}$/.test(id);
@@ -130,6 +130,8 @@ function createPipeline(d) {
       atomic(f, old + (old && !old.endsWith('\n') ? '\n' : '') + JSON.stringify(rec) + '\n');
     } catch { /* metrics are best effort */ }
   }
+  const notify = (ev) => { try { if (typeof d.notify === 'function') { const r = d.notify(ev); if (r && typeof r.catch === 'function') r.catch(() => {}); } } catch { /* alerts are best effort */ } };
+  const projTitle = (id) => { const s = readStatus(id) || {}; return s.title || ''; };
   const tell = (id, t) => { try { say(`[${id}] ${t}`.slice(0, 600)); } catch { /* chat is best effort */ } };
   const byName = (n) => STAGES.find((x) => x.name === n);
 
@@ -257,6 +259,7 @@ function createPipeline(d) {
     save(id, s);
     log(id, 'office', 'waiting_approval', `${names.join(' + ')}: ${one(reason)}`);
     tell(id, `مستني موافقتك على ${names.join(' + ')}: ${one(reason)}. افتح "في انتظارك".`);
+    notify({ event: 'approval', projectId: id, title: projTitle(id), stage: names.join(' + '), reason: one(reason) });
   }
 
   // review/qa outcome: does it send work back to a developer?
@@ -306,6 +309,7 @@ function createPipeline(d) {
         if (failedIdx >= 0) {
           s.state = 'failed'; save(id, s);
           tell(id, `${group[failedIdx].name} فشل بعد محاولات الإصلاح، المشروع وقف. ${one(results[failedIdx].summary_ar)}`);
+          notify({ event: 'fail', projectId: id, title: projTitle(id), stage: group[failedIdx].name, agent: group[failedIdx].agent, reason: one(results[failedIdx].summary_ar) });
           return;
         }
         if (st.with) i = Math.max(i, STAGES.indexOf(byName(st.with)));
@@ -317,11 +321,11 @@ function createPipeline(d) {
             log(id, st.name, 'loop', `رجّع الشغل لـ ${dev} (لفة ${r.loops} من ${MAX_LOOPS})`);
             const drow = row(s, dev); drow.loops += 1;
             const fixed = await exec(id, s, byName(dev), `fix the findings in ${st.agent}/report.json`);
-            if (fixed.status === 'failed') { s.state = 'failed'; save(id, s); return; }
+            if (fixed.status === 'failed') { s.state = 'failed'; save(id, s); notify({ event: 'fail', projectId: id, title: projTitle(id), stage: dev, reason: one(fixed.summary_ar) }); return; }
             if (fixed.status === 'needs_approval') { gate(id, s, [dev], fixed.approval_reason, fixed.summary_ar); return; }
             if (dev === 'backend' && row(s, 'frontend').status === 'done') {
               const fe = await exec(id, s, byName('frontend'), 'backend changed after review/QA: keep the UI in sync with the API');
-              if (fe.status !== 'done') { if (fe.status === 'failed') { s.state = 'failed'; save(id, s); } else gate(id, s, ['frontend'], fe.approval_reason, fe.summary_ar); return; }
+              if (fe.status !== 'done') { if (fe.status === 'failed') { s.state = 'failed'; save(id, s); notify({ event: 'fail', projectId: id, title: projTitle(id), stage: 'frontend', reason: one(fe.summary_ar) }); } else gate(id, s, ['frontend'], fe.approval_reason, fe.summary_ar); return; }
             }
             i--; continue; // same reviewer again
           }
@@ -349,11 +353,13 @@ function createPipeline(d) {
       writeMetrics(id, s);
       log(id, 'office', 'done', 'المشروع خلص. أي إرسال أو نشر أو فلوس لسه مستني كلمتك');
       tell(id, 'المشروع خلص كل المراحل. أي إرسال أو نشر أو فلوس لسه مستني كلمتك.');
+      notify({ event: 'done', projectId: id, title: projTitle(id) });
     } catch (e) {
       const s = readStatus(id);
       if (s) { s.state = 'failed'; s.repairing = null; save(id, s); }
       try { log(id, 'office', 'failed', e.message); } catch { /* ignore */ }
       tell(id, 'حصلت مشكلة في التشغيل: ' + e.message);
+      notify({ event: 'fail', projectId: id, title: projTitle(id), reason: 'مشكلة في التشغيل: ' + one(e.message) });
     } finally { running.delete(id); }
   }
 

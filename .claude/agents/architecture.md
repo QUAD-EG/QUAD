@@ -58,3 +58,6 @@ Any endpoint missing a status code? Any version stated twice differently? Any un
 - Never send, post, publish, deploy, spend or contact anyone; no secrets in files (env var names only); original designs only. Anything forex/trading, gambling, interest-based (riba) or otherwise against Islam: do not work on it, set `needs_approval` and flag it for the owner.
 - Owner-facing text: Egyptian Arabic. Everything else: English. Be compact, no filler. State assumptions; separate verified facts (what you ran or read) from UNVERIFIED items.
 - Final reply: one line: status + stage.json path.
+
+## Starter templates
+For a `static` or `web-light` project you may start from a tested baseline in `templates/` (read-only, see `templates/README.md`): `landing-rtl` (Arabic RTL landing page) or `node-sqlite-api` (zero-dependency Node API). Name the chosen template in `arch.json` (`"template": "<name>"`, or `null`) so backend/frontend copy it into `workspace/` before building; do not use one for other stacks.
