@@ -94,6 +94,26 @@ function openLog() {
   try { fs.mkdirSync(path.dirname(SERVER_LOG), { recursive: true }); return fs.openSync(SERVER_LOG, 'a'); } catch (_) { return 'ignore'; }
 }
 
+const rb = require('./rollback.js');
+// After an in-app update the new server must answer its health check; otherwise the old files come back and the old version starts again.
+let expectRestart = false;
+function failUpdate(why) {
+  log(`update failed (${why}): rolling back`);
+  const r = rb.rollback(PROJECT_DIR, why); log(`rollback restored=${r.restored} deleted=${r.deleted} failed=${r.failed.length}`);
+}
+async function superviseUpdate(proc) {
+  if (!rb.pending(PROJECT_DIR)) return;
+  const t0 = Date.now();
+  while (Date.now() - t0 < READY_TIMEOUT_MS) {
+    if (proc !== server || proc.exitCode !== null || proc.signalCode) return; // the exit handler decides
+    if (await probe(PROBE_URL, 1000)) { rb.confirm(PROJECT_DIR); log('update verified'); return; }
+    await sleep(1000);
+  }
+  if (proc !== server || !rb.pending(PROJECT_DIR)) return;
+  failUpdate('health check timeout'); expectRestart = true;
+  try { spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch (_) { /* not windows */ }
+  try { proc.kill(); } catch (_) { /* gone */ }
+}
 let restarts = 0, startedAt = 0;
 function startServer() {
   startedAt = Date.now();
@@ -104,8 +124,12 @@ function startServer() {
     stdio: ['ignore', openLog(), openLog()],
   });
   log(`server spawned pid=${server.pid}`);
+  superviseUpdate(server).catch((e) => log(`update supervision error: ${e.message}`));
   server.once('exit', (code, signal) => {
     log(`server exited code=${code} signal=${signal}`);
+    if (stopping) { serverExited = true; return; } // launcher is shutting down: never roll back or respawn then
+    if (expectRestart) { expectRestart = false; setTimeout(startServer, 800); return; }
+    if (rb.pending(PROJECT_DIR) && code !== 0 && code !== 75 && restarts < 5) { restarts += 1; failUpdate(`server crashed code=${code}`); setTimeout(startServer, 800); return; }
     // Exit 75 = the server asked for a restart (an in-app update changed its code): start it again, the window reloads by itself.
     if (Date.now() - startedAt > 600000) restarts = 0; // stable for 10 min: the counter starts over
     if (code === 75 && restarts < 5) { restarts += 1; log('restarting server after update'); setTimeout(startServer, 800); return; }
@@ -118,7 +142,8 @@ function startServer() {
 }
 
 async function waitReady() {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
+  // An unverified update gets a rollback + restart after READY_TIMEOUT_MS: keep waiting through that second start.
+  const deadline = Date.now() + READY_TIMEOUT_MS + (rb.pending(PROJECT_DIR) ? READY_TIMEOUT_MS + 15000 : 0);
   while (Date.now() < deadline) {
     if (serverExited) return false;
     if (await probe(PROBE_URL, 1000)) return true;
@@ -153,6 +178,8 @@ function openDefaultBrowser() {
 function expectedBuild() {
   try { return /const BUILD = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8'))[1]; } catch (_) { return null; }
 }
+
+function expectedCode() { try { return require('./buildid.js').codeStamp(__dirname); } catch (_) { return null; } }
 
 // Open the app window; if no page pings the server within 10s (Edge handed off to a hidden/stale instance), open the default browser instead.
 async function openWindow(exe) {
@@ -258,13 +285,15 @@ async function main() {
   if (await probe(PROBE_URL, 1000)) {
     const running = await getJson(`${BASE_URL}/api/version`, 1000);
     const want = expectedBuild();
-    if (want && running && running.build === want) {
+    const wantCode = expectedCode();
+    if (want && running && running.build === want && (!wantCode || running.code === wantCode)) {
       log('server already running with this build; opening window');
       await openWindow(exe);
       await watchWindowThenStop();
       return;
     }
-    if (await shouldKeepServer()) {
+    // Same build label but different code = an update landed: only a running job keeps the old server (a phone session just reconnects).
+    if (await busy()) {
       log(`running server build=${running ? running.build : 'none'} differs from ${want}, but a job or phone session is active; keeping it`);
       await openWindow(exe);
       await watchWindowThenStop();
@@ -329,4 +358,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { shouldKeepServer, busy, remoteOn, watchWindowThenStop, main, BASE_URL, PORT };
+module.exports = { expectedCode, shouldKeepServer, busy, remoteOn, watchWindowThenStop, main, BASE_URL, PORT };

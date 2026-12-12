@@ -740,6 +740,15 @@ const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, 
   agentsRel: path.relative(ROOT, AGENTS_DIR()).split(path.sep).join('/') });
 // The launcher that spawned this server restarts it on exit 75; if that launcher is gone (detached window) nobody would.
 function launcherAlive() { const p = Number(process.env.QUAD_LAUNCHER_PID); if (process.env.QUAD_SUPERVISED !== '1' || !p) return false; try { process.kill(p, 0); return true; } catch { return false; } }
+const anyWork = () => pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy() || selfTest.isBusy() || activeStreams.size > 0;
+// New code only runs after a restart: the launcher restarts the server by itself (exit 75), checks its health and rolls back if it fails; the open window reloads on the new build.
+function restartAfterUpdate(st) {
+  if (st.last && st.last.changed > 0 && launcherAlive()) {
+    const go = () => { if (anyWork()) return setTimeout(go, 5000); logClaude('restarting after update'); quit(75); };
+    st.last.restarting = true; st.last.msg = 'اتحدّث ' + st.last.changed + ' ملف. المكتب بيعيد تشغيل نفسه لوحده…'; setTimeout(go, 3000);
+  }
+}
+const updateStatus = () => Object.assign({}, updater.status(), { pendingVerify: Boolean(require('./rollback.js').pending(ROOT)), lastRun: require('./rollback.js').lastResult(ROOT) });
 const selfTest = require('./selftest.js').createSelfTest({ ROOT, DATA, iso, runOnce, findClaude, childEnv, agentBody, agentModel, forbidden: FORBIDDEN_RE, createPipeline: require('./pipeline.js').createPipeline, updater });
 function requestSelfImprove(project, stage, note) {
   const P = /^P-\d{1,6}$/.test(project || '') ? project : null; let ctx = '';
@@ -1003,7 +1012,7 @@ function handle(req, res) {
     if (urlPath === '/api/active') return send(res, 200, { busy: pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy() || selfTest.isBusy(), lastPing: pinged ? lastPing : 0, loads: pageLoads });
     if (urlPath === '/api/routine') return send(res, 200, { running: routineBusy.v });
     if (urlPath === '/api/shell/status') return send(res, 200, gitshell.status());
-    if (urlPath === '/api/update') return send(res, 200, updater.status());
+    if (urlPath === '/api/update') return send(res, 200, updateStatus());
     if (urlPath === '/api/update/signin') return send(res, 200, Object.assign({}, ghLogin.status(), !readToken() && tokenStore.legacy() ? { reenter: require('./tokenstore.js').LEGACY_MESSAGE } : {}));
     if (urlPath === '/api/skills') return send(res, 200, skills.list());
     if (urlPath === '/api/whoami') return send(res, 200, { app: 'quad-office', pid: process.pid });
@@ -1086,7 +1095,7 @@ function handle(req, res) {
     if (urlPath === '/api/test-runs') return send(res, 200, testRuns.list());
     if (urlPath.startsWith('/api/builds/')) { const bd = builds.read(urlPath.slice('/api/builds/'.length)); return send(res, 200, bd || { plan_id: urlPath.slice('/api/builds/'.length), status: 'none', steps: [] }); }
     if (urlPath === '/api/tasks') { const pid = new URLSearchParams(query).get('plan'); return send(res, 200, plans.listTasks(pid && /^[0-9a-z]+$/.test(pid) ? pid : null)); }
-    if (urlPath === '/api/version') return send(res, 200, { build: BUILD });
+    if (urlPath === '/api/version') return send(res, 200, { build: BUILD, code: CODE_STAMP });
     if (urlPath === '/api/claude') { const p = findClaude(); return send(res, 200, { available: Boolean(p), path: p }); }
     if (urlPath === '/api/claude/status') return auth.status(query.includes('force=1')).then((v) => send(res, 200, v));
     if (urlPath === '/api/claude/login') return send(res, 200, auth.poll());
@@ -1176,15 +1185,12 @@ function handle(req, res) {
   if (method === 'POST' && urlPath === '/api/shell/retry') { gitshell.retry(); return send(res, 202, gitshell.status()); }
   if (method === 'POST' && urlPath.startsWith('/api/update') && remote.isRemote(req)) return send(res, 403, { errors: ['local only'] });
   if (method === 'POST' && urlPath === '/api/update/signin') return ghLogin.start().then((x) => send(res, 200, x));
+  if (method === 'POST' && urlPath === '/api/update/auto') {
+    return readBody(req, res, (d) => { if (!isObj(d) || typeof d.enabled !== 'boolean') return send(res, 400, { errors: ['enabled must be true or false'] }); updater.setEnabled(d.enabled); return send(res, 200, updateStatus()); });
+  }
   if (method === 'POST' && urlPath === '/api/update') {
-    updater.run().then((st) => {
-      // New code only runs after a restart: the launcher restarts the server by itself (exit 75); the open window reloads on the new build.
-      if (st.last && st.last.changed > 0 && launcherAlive()) {
-        const go = () => { if (pipeline.anyRunning() || routineBusy.v || selfImprove.isBusy() || selfTest.isBusy()) return setTimeout(go, 5000); logClaude('restarting after update'); quit(75); };
-        st.last.restarting = true; st.last.msg = 'اتحدّث ' + st.last.changed + ' ملف. المكتب بيعيد تشغيل نفسه لوحده…'; setTimeout(go, 3000);
-      }
-    }).catch(() => {});
-    return send(res, 202, updater.status());
+    updater.run().then((st) => restartAfterUpdate(st)).catch(() => {});
+    return send(res, 202, updateStatus());
   }
   if (method === 'POST' && urlPath === '/api/selftest') { if (remote.isRemote(req)) return send(res, 403, { errors: ['local only'] }); const r = selfTest.run(); return r.then ? r.then((x) => send(res, x.ok ? 202 : x.code || 400, x.ok ? selfTest.status() : { errors: [x.err] })) : send(res, 202, selfTest.status()); }
   if (method === 'POST' && urlPath === '/api/projects/new') {
@@ -1334,12 +1340,16 @@ function parsePort(argv, env) {
 
 try { pcalc.ensureInternal(PRICING_INTERNAL, PRICING_INTERNAL.replace(/\.json$/, '.example.json')); } catch (e) { logClaude('pricing internal seed: ' + e.message); }
 try { pcalc.migrate(PRICING, PRICING_INTERNAL, PRICING_DEFAULTS, writeAtomic); } catch (e) { logClaude('pricing migrate: ' + e.message); }
-const BUILD = 'remote-2026-12-10-1'; // launcher compares this with its own copy and replaces an older server
+const BUILD = 'remote-2026-12-12-1'; // launcher compares this with its own copy and replaces an older server
 const port = parsePort(process.argv.slice(2), process.env);
 remote.setPort(port);
 http.createServer((req, res) => {
   try { handle(req, res); } catch (e) { if (!res.headersSent) send(res, 500, { errors: [`internal error: ${e.message}`] }); else res.end(); }
-}).listen(port, '127.0.0.1', () => { console.log(`Serving on http://127.0.0.1:${port}`); try { gitshell.ensure(); } catch (e) { logClaude('gitshell: ' + e.message); } setTimeout(() => { try { pipeline.resumeAll(); } catch (e) { logClaude('resumeAll: ' + e.message); } }, 1500); });
+}).listen(port, '127.0.0.1', () => { console.log(`Serving on http://127.0.0.1:${port}`); try { gitshell.ensure(); } catch (e) { logClaude('gitshell: ' + e.message); } setTimeout(() => { try { pipeline.resumeAll(); } catch (e) { logClaude('resumeAll: ' + e.message); } }, 1500);
+  // Auto-update: check shortly after launch and every 30 min; apply only while idle. Without a supervising launcher nobody verifies, so a server that stayed up 60 s confirms its own update.
+  if (process.env.QUAD_SUPERVISED === '1' && process.env.QUAD_NO_AUTO_UPDATE !== '1') updater.startAuto({ isBusy: anyWork, onUpdated: restartAfterUpdate });
+  if (!launcherAlive()) setTimeout(() => { try { require('./rollback.js').confirm(ROOT); } catch { /* ignore */ } }, 60000).unref();
+});
 
 // Lifecycle: the office tab pings every few seconds. Once a tab has pinged and then goes silent
 // for 150 s (tab or window closed; the launcher stops it at once), the server exits. Opening the office starts it again.
@@ -1349,6 +1359,12 @@ function quit(code) {
   setTimeout(done, 4000).unref();
   Promise.resolve().then(() => remote.ts.stop()).catch(() => {}).then(done);
 }
+// The code on disk changed under this process (update, manual sync): restart through the launcher once idle so the new code really runs.
+const buildId = require('./buildid.js');
+const CODE_STAMP = buildId.codeStamp(__dirname);
+setInterval(() => {
+  try { if (launcherAlive() && buildId.codeStamp(__dirname) !== CODE_STAMP && !anyWork()) { logClaude('code changed on disk; restarting'); quit(75); } } catch { /* retry next minute */ }
+}, 60000).unref();
 setInterval(() => {
   // Closing the window ends everything: server, port, tunnel and Tailscale serving.
   if (pinged && Date.now() - lastPing > 150000) {

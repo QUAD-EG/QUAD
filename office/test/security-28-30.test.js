@@ -4,7 +4,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib');
 const makeRemote = require('../remote.js');
 const { safeEnv, mainOk } = require('../testrun.js');
-const { unzip } = require('../updater.js');
+const { unzip, crc32 } = require('../updater.js');
 const { createDeviceLogin } = require('../ghauth.js');
 const makeAuth = require('../auth.js');
 
@@ -65,7 +65,7 @@ test('updater unzip: rejects zip bombs, Zip64 and oversize entries', () => {
   const entry = (name, data, method = 8) => {
     const nb = Buffer.from(name), comp = method ? zlib.deflateRawSync(data) : data;
     const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(method, 8); h.writeUInt16LE(nb.length, 26);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(method, 10); c.writeUInt32LE(comp.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nb.length, 28);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(method, 10); c.writeUInt32LE(crc32(data), 16); c.writeUInt32LE(comp.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nb.length, 28);
     const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + nb.length, 12); e.writeUInt32LE(30 + nb.length + comp.length, 16);
     return Buffer.concat([h, nb, comp, c, nb, e]);
   };
