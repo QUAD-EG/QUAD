@@ -175,10 +175,15 @@ button{border-radius:8px}
 .linkbtn{display:inline-block;padding:6px 14px;border-radius:10px;color:#fff;text-decoration:none}
 @media (max-width:700px){#dock{max-width:96vw;overflow-x:auto}}
 section[hidden]{display:none!important}
-#tab-manager,#tab-chat{display:flex;flex-direction:column;height:100%}
-#tab-manager .chat,#tab-chat .chat{flex:1;display:flex;flex-direction:column;min-height:0}
-#mgrChat .chat-list,#teamChat .chat-list{flex:1;height:auto;min-height:140px}
-#mgrTasks{max-height:30%;overflow:auto;overflow-x:hidden;min-width:0}
+#tab-manager,#tab-chat{display:flex;flex-direction:column;height:100%;min-height:0}
+#tab-manager{height:auto;min-height:100%}
+#tab-manager .chat,#tab-chat .chat{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#tab-manager .chat{flex:1 0 auto;min-height:340px}
+#mgrChat .chat-list,#teamChat .chat-list{flex:1 1 auto;height:auto;min-height:140px;min-width:0}
+#mgrChat .chat-form,#teamChat .chat-form,#mgrChat .chat-err,#mgrChat .chat-note{flex-shrink:0}
+#tab-manager>#mgrGates,#tab-manager>h3,#tab-manager>#mgrTaskErr{flex-shrink:0}
+#tab-manager>h3{margin:12px 0 6px}
+#mgrTasks{flex:0 0 auto;max-height:220px;overflow:auto;overflow-x:hidden;min-width:0}
 #dock .cnt.zero{display:none}
 
 .mt-del,.task-del{align-self:flex-end;font-size:11px;color:#b91c1c;background:none;border:0;cursor:pointer;padding:0 4px}

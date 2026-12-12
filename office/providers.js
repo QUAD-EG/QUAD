@@ -9,7 +9,10 @@ const { URL } = require('url');
 const { createTokenStore, LEGACY_MESSAGE } = require('./tokenstore.js');
 
 const VALID_PROVIDERS = ['claude', 'nvidia'];
-const NVIDIA_PRESETS = ['meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-coder-32b-instruct', 'deepseek-ai/deepseek-r1', 'mistralai/mistral-large-2-instruct'];
+// Offline fallback only (EOL models removed): the live list from GET /v1/models replaces it whenever a key exists.
+const NVIDIA_PRESETS = ['deepseek-ai/deepseek-r1', 'mistralai/mistral-large-2-instruct'];
+const MODELS_TTL_MS = 10 * 60 * 1000;
+const NON_CHAT_RE = /embed|rerank|guard|safety|clip|parakeet|whisper|canary|riva|tts|asr|vlm-?encoder|nv-yolo|paddle|ocr/i;
 const CLAUDE_MODELS = ['haiku', 'sonnet'];
 const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const ROLE_RE = /^[a-z][a-z0-9-]{1,30}$/;
@@ -39,6 +42,9 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   try { target = new URL(endpoint); } catch (_) { throw new Error('Invalid NVIDIA endpoint'); }
   if (!lib && target.protocol !== 'https:') throw new Error('NVIDIA endpoint must be https');
   const transport = lib || https;
+  // GET <base>/models next to the chat endpoint (…/v1/chat/completions -> …/v1/models).
+  const modelsUrl = new URL(target.pathname.replace(/\/chat\/completions\/?$/, '') + '/models', target);
+  let modelsCache = null; // { key, at, models }
 
   const readKey = () => { try { return cleanKey(store.read()); } catch (_) { return ''; } };
 
@@ -94,10 +100,12 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   function setKey(apiKey) {
     const k = cleanKey(apiKey);
     if (!k) return { ok: false, error: 'مفتاح غير صالح' };
+    modelsCache = null;
     try { store.save(k); } catch (e) { return { ok: false, error: 'تعذر حفظ المفتاح: ' + ((e && (e.code || e.message)) || 'سبب غير معروف') + (e && e.path ? ' (' + e.path + ')' : '') }; }
     return { ok: true, maskedKey: maskKey(k) };
   }
   function deleteKey() {
+    modelsCache = null;
     try { fs.unlinkSync(keyFile); } catch (e) { if (e && e.code !== 'ENOENT') return { ok: false, error: 'تعذر حذف المفتاح' }; }
     return { ok: true };
   }
@@ -178,16 +186,63 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
     return post(key, { model, messages, max_tokens: maxTokens, temperature: 0.2, stream: Boolean(onDelta) }, timeoutMs, { onDelta, signal });
   }
 
+  // GET /v1/models: the live list of model ids this key may use. Never leaks the key; cached 10 minutes per key.
+  function getJson(apiKey, url, timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false; let req = null; let hard = null;
+      const redact = (x) => String(x == null ? '' : x).split(apiKey).join('***').slice(0, 300);
+      const finish = (v) => { if (!done) { done = true; clearTimeout(hard); resolve(v); } };
+      try {
+        req = transport.request(url, { method: 'GET', timeout: timeoutMs, headers: { Accept: 'application/json', Authorization: 'Bearer ' + apiKey } }, (res) => {
+          const chunks = []; let size = 0;
+          res.on('data', (c) => { size += c.length; if (size > MAX_BODY) { finish({ ok: false, err: 'Response too large' }); req.destroy(); return; } chunks.push(c); });
+          res.on('error', (e) => finish({ ok: false, err: redact(e.message) }));
+          res.on('end', () => {
+            const status = res.statusCode || 0; let j = null;
+            try { j = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (_) { /* below */ }
+            if (status < 200 || status >= 300) { const m = j && (j.error && (j.error.message || j.error) || j.detail || j.message); return finish({ ok: false, status, err: 'HTTP ' + status + (m ? ': ' + redact(typeof m === 'string' ? m : JSON.stringify(m)) : '') }); }
+            finish({ ok: true, status, json: j });
+          });
+        });
+        req.on('timeout', () => { finish({ ok: false, err: 'Timeout' }); req.destroy(); });
+        req.on('error', (e) => finish({ ok: false, err: redact(e.message || e.code || 'Network error') }));
+        hard = setTimeout(() => { finish({ ok: false, err: 'Timeout' }); req.destroy(); }, timeoutMs);
+        req.end();
+      } catch (e) { finish({ ok: false, err: redact(e.message) }); }
+    });
+  }
+  async function fetchNvidiaModels(apiKeyOverride) {
+    const key = apiKeyOverride === undefined ? readKey() : cleanKey(apiKeyOverride);
+    if (!key) return { ok: false, models: [], err: 'NVIDIA API key is missing' };
+    if (modelsCache && modelsCache.key === key && Date.now() - modelsCache.at < MODELS_TTL_MS) return { ok: true, models: modelsCache.models.slice(), cached: true };
+    const r = await getJson(key, modelsUrl, 10000);
+    if (!r.ok) return { ok: false, models: [], status: r.status, err: r.err };
+    const data = r.json && Array.isArray(r.json.data) ? r.json.data : [];
+    const models = [...new Set(data.map((m) => m && m.id).filter((id) => typeof id === 'string' && MODEL_RE.test(id)))].sort();
+    modelsCache = { key, at: Date.now(), models };
+    return { ok: true, models: models.slice() };
+  }
+
+  // A valid key is confirmed by GET /v1/models (200). A model completion is only an extra check: an EOL model never fails a valid key.
   async function testNvidia({ apiKey, model } = {}) {
     const key = apiKey === undefined ? readKey() : cleanKey(apiKey);
     if (!key) return { ok: false, err: apiKey === undefined ? 'NVIDIA API key is missing' : 'مفتاح غير صالح' };
-    const m = model === undefined ? NVIDIA_PRESETS[0] : model;
-    if (typeof m !== 'string' || !MODEL_RE.test(m)) return { ok: false, err: 'Invalid model' };
+    if (model !== undefined && (typeof model !== 'string' || !MODEL_RE.test(model))) return { ok: false, err: 'Invalid model' };
+    const list = await fetchNvidiaModels(key);
+    if (!list.ok) {
+      if (list.status === 401 || list.status === 403) return { ok: false, err: list.err };
+      if (model === undefined) return { ok: false, err: list.err }; // cannot reach NVIDIA at all
+      const r = await post(key, { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, temperature: 0, stream: false }, 20000);
+      return r.ok ? { ok: true, model, modelOk: true } : { ok: false, model, err: r.err };
+    }
+    const m = model !== undefined ? model : (list.models.find((x) => !NON_CHAT_RE.test(x)) || null);
+    if (!m) return { ok: true, keyValid: true, models: list.models.length };
     const r = await post(key, { model: m, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, temperature: 0, stream: false }, 20000);
-    return r.ok ? { ok: true, model: m } : { ok: false, model: m, err: r.err };
+    return r.ok ? { ok: true, keyValid: true, model: m, modelOk: true, models: list.models.length }
+      : { ok: true, keyValid: true, model: m, modelOk: false, warn: r.err, models: list.models.length };
   }
 
-  return { status, getForAgent, setAgents, setKey, deleteKey, callNvidia, testNvidia, validateAgents };
+  return { status, getForAgent, setAgents, setKey, deleteKey, callNvidia, testNvidia, testKey: testNvidia, fetchNvidiaModels, validateAgents };
 }
 
 // Text context for providers that cannot read files: small text files under dir (never node_modules/workspace).
@@ -244,4 +299,4 @@ function applyFiles(text, cwd, allowedDirs, { allowSecretName = false, deny = []
   return written;
 }
 
-module.exports = { createProviders, VALID_PROVIDERS, NVIDIA_PRESETS, collectContext, applyFiles, maskKey };
+module.exports = { createProviders, NON_CHAT_RE, VALID_PROVIDERS, NVIDIA_PRESETS, collectContext, applyFiles, maskKey };

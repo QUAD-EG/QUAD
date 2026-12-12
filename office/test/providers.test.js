@@ -27,7 +27,8 @@ const withMock = (dir, m) => createProviders({ dataDir: dir, endpoint: m.endpoin
 
 test('exports and https-only endpoint', () => {
   assert.deepEqual(VALID_PROVIDERS, ['claude', 'nvidia']);
-  assert.equal(NVIDIA_PRESETS.length, 4);
+  assert.equal(NVIDIA_PRESETS.length, 2);
+  assert.ok(!NVIDIA_PRESETS.some((m) => /llama-3\.3-70b|qwen2\.5-coder/.test(m)), 'EOL presets removed');
   assert.throws(() => createProviders({ dataDir: tmp(), endpoint: 'http://integrate.api.nvidia.com/x' }), /https/);
   assert.doesNotThrow(() => createProviders({ dataDir: tmp() }));
 });
@@ -78,6 +79,7 @@ test('agents persist atomically and getForAgent routes', () => {
 test('callNvidia and testNvidia against a mock: success, auth header, errors redacted', async (t) => {
   const m = await mock((req, res, rec) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.method === 'GET') return res.end(JSON.stringify({ data: [] }));
     res.end(JSON.stringify({ choices: [{ message: { content: 'مرحبا ' + rec.body.model } }], usage: { total_tokens: 7 } }));
   });
   t.after(() => m.srv.close());
@@ -90,8 +92,55 @@ test('callNvidia and testNvidia against a mock: success, auth header, errors red
   assert.equal(m.seen[0].headers.authorization, 'Bearer ' + KEY);
   assert.deepEqual(m.seen[0].body.messages.map((x) => x.role), ['system', 'user']);
   assert.equal((await p.callNvidia({ model: 'bad model', prompt: 'x' })).ok, false);
-  assert.deepEqual(await p.testNvidia({ model: 'm/x' }), { ok: true, model: 'm/x' });
+  const tr = await p.testNvidia({ model: 'm/x' });
+  assert.deepEqual([tr.ok, tr.keyValid, tr.model, tr.modelOk], [true, true, 'm/x', true]);
   assert.equal((await p.testNvidia({ apiKey: 'a b' })).ok, false);
+});
+
+test('fetchNvidiaModels: parses /v1/models, filters bad ids, sorts, caches 10 min, invalidates on key change', async (t) => {
+  let hits = 0;
+  const m = await mock((req, res, rec) => {
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      hits++;
+      if (rec.headers.authorization !== 'Bearer ' + KEY) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'bad key' } })); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'z/live-b' }, { id: 'a/live-a' }, { id: 'bad id' }, { id: 'a/live-a' }, { id: 5 }, {}, { id: 'x'.repeat(81) }, { id: 'nvidia/nv-embed-v1' }] }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok ' + rec.body.model } }] }));
+  });
+  t.after(() => m.srv.close());
+  const p = withMock(tmp(), m);
+  assert.equal((await p.fetchNvidiaModels()).ok, false, 'no key');
+  p.setKey(KEY);
+  const a = await p.fetchNvidiaModels();
+  assert.deepEqual(a.models, ['a/live-a', 'nvidia/nv-embed-v1', 'z/live-b']);
+  await p.fetchNvidiaModels(); assert.equal(hits, 1, 'cached');
+  p.setKey(KEY); await p.fetchNvidiaModels(); assert.equal(hits, 2, 'setKey invalidates');
+  p.deleteKey(); assert.equal((await p.fetchNvidiaModels()).ok, false);
+  const bad = await p.fetchNvidiaModels('nvapi-WRONG-key-0000'); assert.equal(bad.ok, false); assert.equal(bad.status, 401);
+});
+
+test('testKey validates via /v1/models and never fails a valid key on an EOL model', async (t) => {
+  const m = await mock((req, res, rec) => {
+    if (req.method === 'GET') {
+      if (rec.headers.authorization !== 'Bearer ' + KEY) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end('{"error":"nope"}'); }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'nvidia/nv-embed-v1' }, { id: 'live/chat-1' }] }));
+    }
+    if (rec.body.model === 'old/eol-model') { res.writeHead(410, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ detail: 'end of life' })); }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: 'hi' } }] }));
+  });
+  t.after(() => m.srv.close());
+  const p = withMock(tmp(), m);
+  const r = await p.testKey({ apiKey: KEY });
+  assert.deepEqual([r.ok, r.keyValid, r.model, r.modelOk], [true, true, 'live/chat-1', true]);
+  assert.equal(m.seen.find((x) => x.body).body.max_tokens, 8);
+  const e = await p.testKey({ apiKey: KEY, model: 'old/eol-model' });
+  assert.deepEqual([e.ok, e.keyValid, e.modelOk], [true, true, false]); assert.match(e.warn, /410/);
+  const w = await p.testKey({ apiKey: 'nvapi-WRONG-key-0000' });
+  assert.equal(w.ok, false); assert.match(w.err, /401/); assert.ok(!JSON.stringify(w).includes('SECRETKEY'));
 });
 
 test('NVIDIA errors never leak the key; timeout and 2 MB cap', async (t) => {
@@ -176,6 +225,8 @@ test('HTTP: key lifecycle, masking, validation and persistence', async (t) => {
   const d = await req(port, 'DELETE', '/api/providers/nvidia-key');
   assert.equal(d.status, 200); assert.equal(JSON.parse((await req(port, 'GET', '/api/providers')).body).hasNvidiaKey, false);
   const tr = JSON.parse((await req(port, 'POST', '/api/providers/test', {})).body); assert.equal(tr.ok, false);
+  const nm = await req(port, 'GET', '/api/providers/nvidia-models'); assert.equal(nm.status, 200); assert.deepEqual(JSON.parse(nm.body).models, []);
+  assert.equal((await req(port, 'GET', '/api/providers/nvidia-models', undefined, { 'X-Forwarded-For': '203.0.113.9' })).status, 403);
 });
 
 test('HTTP: remote requests are refused (403) on every write endpoint', async (t) => {
