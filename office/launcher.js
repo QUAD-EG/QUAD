@@ -293,8 +293,11 @@ async function main() {
       return;
     }
     // Same build label but different code = an update landed: only a running job keeps the old server (a phone session just reconnects).
-    if (await busy()) {
-      log(`running server build=${running ? running.build : 'none'} differs from ${want}, but a job or phone session is active; keeping it`);
+    // A different build LABEL (older release) is always replaced, even when it claims to be busy: an old build can carry
+    // removed code (e.g. the PowerShell token store) and a stuck 'busy' flag must not keep it alive forever.
+    const oldBuild = Boolean(want && (!running || running.build !== want));
+    if (!oldBuild && await busy()) {
+      log(`running server build=${running ? running.build : 'none'} differs from ${want}, but a job is active; keeping it`);
       await openWindow(exe);
       await watchWindowThenStop();
       return;
