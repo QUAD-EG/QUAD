@@ -71,29 +71,6 @@ test('createProject writes atomically: a failing rename leaves no partial files'
   assert.ok(!files.some((f) => /\.tmp$/.test(f)), 'no temp files left');
 });
 
-test('tokenstore: DPAPI path on win32, safe fallback, legacy plain upgrade', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-tok-')); const file = path.join(dir, 'github-token');
-  const calls = [];
-  const exec = (cmd, args, input) => { calls.push(cmd); if (cmd === 'icacls') return { status: 0, stdout: '' }; const s = args[args.length - 1]; return /AsPlainText/.test(s) ? { status: 0, stdout: 'ab12cd\n' + '' } : { status: 0, stdout: 'tok_secret\n' }; };
-  const w = createTokenStore({ file, platform: 'win32', exec });
-  assert.strictEqual(w.save('tok_secret'), 'dpapi');
-  assert.ok(!fs.readFileSync(file, 'utf8').includes('tok_secret'), 'plain token must not hit disk');
-  assert.strictEqual(w.read(), 'tok_secret');
-  // PowerShell failure -> refuses plaintext by default, falls back to the file only when explicitly allowed
-  assert.throws(() => createTokenStore({ file, platform: 'win32', exec: () => ({ status: 1, stdout: '' }) }).save('t2'), /refusing to store token in plaintext/);
-  const bad = createTokenStore({ file, platform: 'win32', exec: () => ({ status: 1, stdout: '' }), allowPlainFallback: true, warn: () => {} });
-  assert.strictEqual(bad.save('t2'), 'file'); assert.strictEqual(bad.read(), 't2');
-  // legacy plain file gets upgraded on read
-  fs.writeFileSync(file, 'legacy_tok');
-  assert.strictEqual(w.read(), 'legacy_tok');
-  assert.ok(fs.readFileSync(file, 'utf8').startsWith('dpapi:'));
-  // posix: plain file, 0600
-  const p = createTokenStore({ file: path.join(dir, 'posix'), platform: 'linux', exec });
-  assert.strictEqual(p.save('x'), 'file'); assert.strictEqual(p.read(), 'x');
-  if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(dir, 'posix')).mode & 0o777, 0o600);
-  assert.throws(() => p.save('  '));
-});
-
 test('wiring: shell+guard runs keep the SAFE_SH allowlist, BAD_SH still denied, guard gets QUAD_GUARD_SHELL', () => {
   const srv = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
   assert.ok(!/\? 'Bash'/.test(srv), 'no bare Bash grant');

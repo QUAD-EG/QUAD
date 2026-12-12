@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { URL } = require('url');
-const { createTokenStore } = require('./tokenstore.js');
+const { createTokenStore, LEGACY_MESSAGE } = require('./tokenstore.js');
 
 const VALID_PROVIDERS = ['claude', 'nvidia'];
 const NVIDIA_PRESETS = ['meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-coder-32b-instruct', 'deepseek-ai/deepseek-r1', 'mistralai/mistral-large-2-instruct'];
@@ -103,7 +103,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   }
   function status() {
     const k = readKey();
-    return { hasNvidiaKey: !!k, maskedKey: maskKey(k), agents: loadAgents() };
+    return { hasNvidiaKey: !!k, maskedKey: maskKey(k), agents: loadAgents(), ...(!k && store.legacy() ? { reenter: LEGACY_MESSAGE } : {}) };
   }
 
   // One chat completion. The key never appears in the result: errors are redacted.

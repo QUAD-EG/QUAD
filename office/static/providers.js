@@ -15,7 +15,7 @@
   function say(node, text, bad) { node.textContent = text; node.className = 'pv-msg' + (bad ? ' err' : ''); }
   function errText(j) { return (j.errors && j.errors.join(' | ')) || j.error || 'فشل'; }
   function setBadge() {
-    badge.textContent = st.hasNvidiaKey ? 'مُفعّل (' + st.maskedKey + ')' : 'غير مُضاف';
+    badge.textContent = st.hasNvidiaKey ? 'مُفعّل (' + st.maskedKey + ')' : (st.reenter || 'غير مُضاف');
     badge.className = 'pv-badge' + (st.hasNvidiaKey ? ' on' : '');
   }
   function fillModels(role) {
@@ -90,7 +90,7 @@
   function load() {
     api('GET', '/api/providers').then(function (j) {
       if (!j || j.agents === undefined) return;
-      st = { hasNvidiaKey: !!j.hasNvidiaKey, maskedKey: j.maskedKey || '', agents: j.agents || {}, presets: j.presets || [] };
+      st = { reenter: j.reenter || '', hasNvidiaKey: !!j.hasNvidiaKey, maskedKey: j.maskedKey || '', agents: j.agents || {}, presets: j.presets || [] };
       if (!badge) build();
       setBadge(); ROLES.forEach(applyRow);
     });

@@ -223,12 +223,14 @@ function getJson(url, timeoutMs) {
 }
 
 // Stop whatever process is listening on our port (an older office server that did not stop with its tab).
-// Only kill a listener that is a node process running this office's server.js (command line check via PowerShell/CIM).
-function isOurServer(pid) {
-  const r = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`],
-    { encoding: 'utf8', windowsHide: true });
-  const cmd = String(r.stdout || '').toLowerCase();
-  return cmd.includes('node') && cmd.includes('server.js') && cmd.includes(path.join(__dirname).toLowerCase());
+// Only kill a listener that is this office's server. No PowerShell: ask the server itself (/api/whoami reports its pid),
+// and for an older server without that route accept a node.exe listener that still answers the QUAD /api/agents probe.
+async function isOurServer(pid) {
+  const who = await probe(`${BASE_URL}/api/whoami`, 800);
+  if (who && who.app === 'quad-office') return Number(who.pid) === Number(pid);
+  const r = spawnSync('tasklist', ['/FI', `PID eq ${Number(pid)}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+  if (!/^"node(\.exe)?"/i.test(String(r.stdout || '').trim())) return false;
+  return Array.isArray(await probe(PROBE_URL, 800));
 }
 
 async function freePort() {
@@ -241,7 +243,7 @@ async function freePort() {
   }
   for (const pid of pids) {
     if (!/^\d+$/.test(pid) || Number(pid) <= 4 || Number(pid) === process.pid) continue;
-    if (!isOurServer(pid)) { log(`pid=${pid} on port ${PORT} is not a QUAD office server; leaving it alone`); continue; }
+    if (!(await isOurServer(pid))) { log(`pid=${pid} on port ${PORT} is not a QUAD office server; leaving it alone`); continue; }
     log(`stopping old server pid=${pid} on port ${PORT}`);
     spawnSync('taskkill', ['/PID', pid, '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   }

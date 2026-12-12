@@ -4,63 +4,59 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createTokenStore, PREFIX } = require('../tokenstore.js');
+const { createTokenStore, PREFIX, LEGACY_PREFIX } = require('../tokenstore.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'quad-ts-'));
 
-test('posix: token is stored 0600 and round-trips', { skip: process.platform === 'win32' }, () => {
-  const file = path.join(tmp(), 'sub', 'token');
-  const s = createTokenStore({ file, platform: 'linux' });
-  assert.strictEqual(s.save('  tok-123  '), 'file');
-  assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+test('round-trips with AES-GCM; token never on disk in clear; key is separate and 0600', () => {
+  const dir = tmp(); const file = path.join(dir, 'sub', 'token');
+  const s = createTokenStore({ file });
+  assert.strictEqual(s.save('  tok-123  '), 'aes');
+  const raw = fs.readFileSync(file, 'utf8');
+  assert.ok(raw.startsWith(PREFIX) && !raw.includes('tok-123'));
   assert.strictEqual(s.read(), 'tok-123');
-  fs.rmSync(file);
-  assert.strictEqual(s.read(), '');
+  const kf = path.join(dir, 'sub', '.keys', 'master.key');
+  assert.ok(fs.existsSync(kf));
+  assert.ok(!raw.includes(fs.readFileSync(kf, 'utf8').trim()));
+  if (process.platform !== 'win32') assert.strictEqual(fs.statSync(kf).mode & 0o777, 0o600);
   assert.throws(() => s.save('  '), /empty token/);
+  fs.rmSync(file); assert.strictEqual(s.read(), '');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'sub')).filter((f) => f.endsWith('.tmp')), []);
 });
 
-test('win32: DPAPI failure refuses plaintext by default', () => {
-  const file = path.join(tmp(), 'token');
-  const exec = () => ({ status: 1, stdout: '' });
-  const s = createTokenStore({ file, platform: 'win32', exec });
-  assert.throws(() => s.save('secret'), /DPAPI encryption failed; refusing to store token in plaintext/);
-  assert.ok(!fs.existsSync(file), 'nothing written');
+test('two stores share one master key; each ciphertext is bound to its file name', () => {
+  const dir = tmp(); const a = path.join(dir, 'a'); const b = path.join(dir, 'b');
+  const sa = createTokenStore({ file: a }), sb = createTokenStore({ file: b });
+  sa.save('AAA'); sb.save('BBB');
+  assert.strictEqual(sa.read(), 'AAA'); assert.strictEqual(sb.read(), 'BBB');
+  fs.copyFileSync(a, b); assert.strictEqual(sb.read(), '', 'swapped ciphertext must not decrypt');
 });
 
-test('win32: DPAPI exception/timeout also refuses plaintext', () => {
-  const file = path.join(tmp(), 'token');
-  const s = createTokenStore({ file, platform: 'win32', exec: () => { throw new Error('timeout'); } });
-  assert.throws(() => s.save('secret'), /refusing to store token in plaintext/);
-  assert.ok(!fs.existsSync(file));
+test('tamper, wrong key or lost key -> empty read, no throw', () => {
+  const dir = tmp(); const file = path.join(dir, 't'); const s = createTokenStore({ file });
+  s.save('secret');
+  const raw = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, raw.slice(0, -3) + 'AAA'); assert.strictEqual(s.read(), '');
+  fs.writeFileSync(file, raw); assert.strictEqual(s.read(), 'secret');
+  fs.rmSync(path.join(dir, '.keys', 'master.key')); assert.strictEqual(s.read(), '');
 });
 
-test('win32: plain fallback only with allowPlainFallback or QUAD_ALLOW_PLAIN_TOKENS=1; icacls failure warns', () => {
-  const warns = [];
-  const exec = (cmd) => (cmd === 'icacls' ? { status: 5, stdout: '' } : { status: 1, stdout: '' });
-  const old = process.env.USERNAME; process.env.USERNAME = 'tester';
-  try {
-    const file = path.join(tmp(), 'token');
-    const s = createTokenStore({ file, platform: 'win32', exec, allowPlainFallback: true, warn: (m) => warns.push(m) });
-    assert.strictEqual(s.save('secret'), 'file');
-    assert.strictEqual(fs.readFileSync(file, 'utf8'), 'secret');
-    assert.ok(warns.some((w) => /icacls failed/.test(w)));
-    const file2 = path.join(tmp(), 'token');
-    process.env.QUAD_ALLOW_PLAIN_TOKENS = '1';
-    assert.strictEqual(createTokenStore({ file: file2, platform: 'win32', exec, warn: () => {} }).save('x'), 'file');
-  } finally {
-    delete process.env.QUAD_ALLOW_PLAIN_TOKENS;
-    if (old === undefined) delete process.env.USERNAME; else process.env.USERNAME = old;
-  }
+test('legacy dpapi file: read is empty, legacy() true, next save replaces it', () => {
+  const file = path.join(tmp(), 't'); fs.writeFileSync(file, LEGACY_PREFIX + 'abcdef');
+  const s = createTokenStore({ file });
+  assert.strictEqual(s.read(), ''); assert.strictEqual(s.legacy(), true);
+  s.save('new'); assert.strictEqual(s.legacy(), false); assert.strictEqual(s.read(), 'new');
 });
 
-test('win32: DPAPI success stores the encrypted form; decrypt script frees the BSTR', () => {
-  const file = path.join(tmp(), 'token');
-  const calls = [];
-  const exec = (cmd, args, input) => { calls.push(args[args.length - 1]); return args[args.length - 1].includes('ConvertFrom-SecureString') ? { status: 0, stdout: 'abcdef0123\n' } : { status: 0, stdout: 'secret\n' }; };
-  const s = createTokenStore({ file, platform: 'win32', exec });
-  assert.strictEqual(s.save('secret'), 'dpapi');
-  assert.strictEqual(fs.readFileSync(file, 'utf8'), PREFIX + 'abcdef0123');
-  assert.strictEqual(s.read(), 'secret');
-  const dec = calls.find((c) => c.includes('SecureStringToBSTR'));
-  assert.ok(/try \{[^}]*PtrToStringBSTR[^}]*\} finally \{[^}]*ZeroFreeBSTR/.test(dec));
+test('legacy plain file is upgraded in place on read', () => {
+  const file = path.join(tmp(), 't'); fs.writeFileSync(file, 'plain_tok');
+  const s = createTokenStore({ file });
+  assert.strictEqual(s.read(), 'plain_tok');
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith(PREFIX));
+  assert.strictEqual(s.read(), 'plain_tok');
+});
+
+test('no child process is ever spawned and no powershell/icacls/dpapi call remains in tokenstore.js', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'tokenstore.js'), 'utf8').split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+  assert.ok(!/child_process|spawn|exec|powershell|icacls|ConvertTo-SecureString/i.test(src));
 });

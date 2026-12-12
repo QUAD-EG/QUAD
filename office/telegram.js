@@ -7,7 +7,7 @@ const path = require('path');
 const https = require('https');
 const http = require('http');
 const { URL } = require('url');
-const { createTokenStore } = require('./tokenstore.js');
+const { createTokenStore, LEGACY_MESSAGE } = require('./tokenstore.js');
 
 const TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{20,100}$/;
 const CHAT_RE = /^-?\d{5,20}$/;
@@ -43,7 +43,7 @@ function createTelegram({ dataDir, platform = process.platform, exec, allowPlain
 
   function status() {
     const c = readCfg(), t = readToken();
-    return { enabled: c.enabled && !!t && !!c.chatId, hasToken: !!t, maskedToken: maskToken(t), chatId: c.chatId, events: c.events };
+    return { enabled: c.enabled && !!t && !!c.chatId, hasToken: !!t, reenter: !t && store.legacy() ? LEGACY_MESSAGE : '', maskedToken: maskToken(t), chatId: c.chatId, events: c.events };
   }
 
   // body: { token?, chatId?, events?, enabled? }. Token is optional on updates once one is stored.
