@@ -32,7 +32,7 @@ function rollback(root, reason = 'health check failed') {
   let restored = 0, deleted = 0; const failed = [];
   for (const f of p.files) {
     const rel = String(f.rel || ''); const dest = path.resolve(root, rel);
-    if (!rel || rel.includes('..') || !inside(root, dest)) continue;
+    if (!rel || rel.includes('..') || rel.includes('\\') || !inside(root, dest) || /^(projects|office\/data)\//i.test(rel)) continue;
     try {
       if (f.existed) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(backupDir(root), 'files', rel), dest); restored++; }
       else if (fs.existsSync(dest)) { fs.rmSync(dest, { force: true }); deleted++; }

@@ -105,3 +105,31 @@ test('auto: toggle off is respected and persisted (default ON)', async () => {
   const again = createUpdater({ ROOT: f.root, iso: () => 'x', schedule: sched() }); assert.strictEqual(again.status().auto.enabled, false);
   again.setEnabled(true); assert.strictEqual(createUpdater({ ROOT: f.root, iso: () => 'x', schedule: sched() }).status().auto.enabled, true);
 });
+
+// ---- tester additions: path hardening, pending guard, stale timer ----
+test('zip entries with backslashes or odd case never reach office/data, projects or pricing', async () => {
+  const root = mk(); w(root, 'company/pricing.json', 'mine');
+  const z = zip({ 'r/Office/Data/x.json': Buffer.from('bad'), 'r/PROJECTS/P-1/s.json': Buffer.from('bad'), 'r/office\\data\\y.json': Buffer.from('bad'), 'r/Company/Pricing.json': Buffer.from('bad'), 'r/office/ok.txt': Buffer.from('ok') });
+  const u = createUpdater({ ROOT: root, iso: () => 'x', getFn: async () => z });
+  await u.run();
+  assert.strictEqual(rd(root, 'office/ok.txt'), 'ok'); assert.strictEqual(rd(root, 'company/pricing.json'), 'mine');
+  const names = fs.readdirSync(root, { recursive: true }).map(String);
+  assert.ok(!names.some((n) => /x\.json|y\.json|s\.json|P-1/i.test(n)), names.join(','));
+});
+test('a fresh unverified update blocks a second run (backup is not wiped)', async () => {
+  const root = mk(); w(root, 'office/a.js', '1');
+  let calls = 0; const u = createUpdater({ ROOT: root, iso: () => new Date().toISOString(), getFn: async () => { calls++; return zip({ 'r/office/a.js': Buffer.from('2') }); } });
+  await u.run(); assert.ok(rb.pending(root)); const bk = path.join(rb.backupDir(root), 'files/office/a.js'); assert.ok(fs.existsSync(bk));
+  const r = await u.run(); assert.strictEqual(calls, 1); assert.strictEqual(r.last.ok, false); assert.ok(fs.existsSync(bk));
+});
+test('rollback ignores manifest entries that point at data/projects or outside root', () => {
+  const root = mk(); w(root, 'office/data/keep.json', 'k'); w(root, 'projects/P-1/s.json', 's');
+  rb.writeJson(rb.pendingFile(root), { from: null, files: [{ rel: 'office/data/keep.json', existed: false }, { rel: 'projects/P-1/s.json', existed: false }, { rel: '../evil', existed: false }] });
+  rb.rollback(root); assert.strictEqual(rd(root, 'office/data/keep.json'), 'k'); assert.strictEqual(rd(root, 'projects/P-1/s.json'), 's');
+});
+test('stopAuto during a tick does not re-arm the timer', async () => {
+  const root = mk(); let arms = 0; let u;
+  const getFn = async () => { u.stopAuto(); const e = new Error('x'); e.status = 500; throw e; };
+  u = createUpdater({ ROOT: root, iso: () => 'x', getFn, schedule: { setTimeout: (f, ms) => { arms++; return { unref() {} }; }, clearTimeout() {} } });
+  u.startAuto({ isBusy: () => false }); const before = arms; await u.tick(); assert.strictEqual(arms, before);
+});

@@ -15,7 +15,7 @@ const HOSTS = ['api.github.com', 'codeload.github.com', 'github.com'];
 const MAX_ZIP = 200 * 1024 * 1024; // compressed download cap
 const LIM = { entries: 20000, entry: 100 * 1024 * 1024, total: 500 * 1024 * 1024, ratio: 200 };
 // company/pricing-internal.json is the owner's local, untracked floors file: never overwritten (the example template is updated normally).
-const SKIP = [/^projects\//, /^office\/data\//, /^office\/node-runtime\//, /^company\/pricing\.json$/, /^company\/pricing-internal\.json$/, /^\.git\//, /^\.gitignore$/];
+const SKIP = [/^projects\//i, /^office\/data\//i, /^office\/node-runtime\//i, /^company\/pricing\.json$/i, /^company\/pricing-internal\.json$/i, /^\.git\//i, /^\.gitignore$/i];
 const REMOVED = ['.claude/skills/company', '.claude/skills/daily', '.claude/skills/hire', '.claude/skills/meeting'];
 
 function get(host, p, token, hops = 0) {
@@ -99,7 +99,10 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedu
     return st.auto.enabled;
   }
   async function run() {
-    if (st.running) return st; st.running = true; st.last = { at: iso(), ok: null, msg: 'شغّال…' };
+    if (st.running) return st;
+    const pv = rb.pending(root); // an update still being verified owns the backup folder: never wipe it
+    if (pv && Date.now() - Date.parse(pv.at || '') < 10 * 60 * 1000) { st.last = { at: iso(), ok: false, changed: 0, msg: 'تحديث سابق لسه بيتأكّد، جرّب بعد شوية.' }; return st; }
+    st.running = true; st.last = { at: iso(), ok: null, msg: 'شغّال…' };
     try {
       let buf = null, lastErr = null;
       for (const t of [''].concat(await tokens())) { // public first (no token), then each credential found on the PC
@@ -116,7 +119,7 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedu
       let changed = 0, removed = 0; const locked = [], touched = [];
       for (const en of entries) {
         const rel = en.name.split('/').slice(1).join('/');
-        if (!rel || rel.includes('..') || SKIP.some((r) => r.test(rel))) continue;
+        if (!rel || rel.includes('..') || rel.includes('\\') || SKIP.some((r) => r.test(rel))) continue;
         const dest = path.resolve(root, rel);
         if (!dest.startsWith(root + path.sep)) continue;
         let same = false, existed = false; try { existed = true; same = fs.readFileSync(dest).equals(en.data); } catch { existed = false; }
@@ -127,12 +130,12 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedu
           const tmp = dest + '.upd'; fs.writeFileSync(tmp, en.data); fs.renameSync(tmp, dest); changed++; touched.push({ rel, existed });
         } catch (err) { try { fs.rmSync(dest + '.upd', { force: true }); } catch { /* ignore */ } locked.push(rel + ' (' + (err.code || err.message) + ')'); }
       }
-      for (const r of REMOVED) { const d = path.resolve(root, r); if (fs.existsSync(d) && d.startsWith(root + path.sep)) { fs.rmSync(d, { recursive: true, force: true }); removed++; } }
       if (locked.length && touched.length) { // a half-applied update is worse than none: put everything back
         try { rb.writeJson(rb.pendingFile(root), { from, to: sha, at: iso(), files: touched }); rb.rollback(root, 'locked files'); } catch { /* ignore */ }
         st.last = { at: iso(), ok: false, changed: 0, removed: 0, locked, sha, msg: `التحديث اتلغى: ${locked.length} ملف مقفول (${locked.slice(0, 3).join(', ')}). النسخة القديمة رجعت.` };
         st.running = false; return st;
       }
+      for (const r of REMOVED) { const d = path.resolve(root, r); if (fs.existsSync(d) && d.startsWith(root + path.sep)) { fs.rmSync(d, { recursive: true, force: true }); removed++; } }
       const note = locked.length ? ` (${locked.length} ملف مقفول اتخطّى: ${locked.slice(0, 3).join(', ')})` : '';
       if (sha && !locked.length) { try { const vf = path.join(root, 'office', 'data', 'version.json'); fs.mkdirSync(path.dirname(vf), { recursive: true }); fs.writeFileSync(vf, JSON.stringify({ sha, at: iso() }) + '\n'); } catch { /* version is informational */ } }
       if (changed > 0) { try { rb.writeJson(rb.pendingFile(root), { from, to: sha, at: iso(), files: touched }); } catch { /* no rollback possible, update still applied */ } }
@@ -173,7 +176,7 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedu
         else if (r.last && r.last.needsLogin) st.auto.lastResult = NEEDS_LOGIN;
       }
     } catch (e) { st.auto.lastResult = 'خطأ: ' + e.message; }
-    plan(wait);
+    if (started) plan(wait);
   }
   function startAuto({ isBusy = () => false, onUpdated = () => {}, firstMs = FIRST_MS } = {}) { started = { isBusy, onUpdated }; plan(firstMs); }
   function stopAuto() { started = null; if (timer) schedule.clearTimeout(timer); timer = null; }

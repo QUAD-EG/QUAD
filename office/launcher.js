@@ -127,6 +127,7 @@ function startServer() {
   superviseUpdate(server).catch((e) => log(`update supervision error: ${e.message}`));
   server.once('exit', (code, signal) => {
     log(`server exited code=${code} signal=${signal}`);
+    if (stopping) { serverExited = true; return; } // launcher is shutting down: never roll back or respawn then
     if (expectRestart) { expectRestart = false; setTimeout(startServer, 800); return; }
     if (rb.pending(PROJECT_DIR) && code !== 0 && code !== 75 && restarts < 5) { restarts += 1; failUpdate(`server crashed code=${code}`); setTimeout(startServer, 800); return; }
     // Exit 75 = the server asked for a restart (an in-app update changed its code): start it again, the window reloads by itself.
@@ -141,7 +142,8 @@ function startServer() {
 }
 
 async function waitReady() {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
+  // An unverified update gets a rollback + restart after READY_TIMEOUT_MS: keep waiting through that second start.
+  const deadline = Date.now() + READY_TIMEOUT_MS + (rb.pending(PROJECT_DIR) ? READY_TIMEOUT_MS + 15000 : 0);
   while (Date.now() < deadline) {
     if (serverExited) return false;
     if (await probe(PROBE_URL, 1000)) return true;
