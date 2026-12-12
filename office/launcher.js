@@ -293,8 +293,7 @@ async function main() {
       return;
     }
     // Same build label but different code = an update landed: only a running job keeps the old server (a phone session just reconnects).
-    const codeOnly = want && running && running.build === want;
-    if (codeOnly ? await busy() : await shouldKeepServer()) {
+    if (await busy()) {
       log(`running server build=${running ? running.build : 'none'} differs from ${want}, but a job or phone session is active; keeping it`);
       await openWindow(exe);
       await watchWindowThenStop();
