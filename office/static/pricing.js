@@ -93,6 +93,7 @@
   /* ---------- render ---------- */
   function renderAll() { renderCost(); renderTable('services'); renderTable('addons'); ['units', 'urgency', 'risk', 'retainers'].forEach(renderList); renderDiscount(); validate(); renderCalc(); }
 
+  function fitSize(i) { var n = String(i.value).length; i.size = Math.min(70, Math.max(10, n + 2)); }
   function renderList(k) {
     var L = LISTS[k], box = $('#' + L.box); box.textContent = ''; var rows = data[dataKey(k)];
     var wrap = el('div', { 'class': 'tbl' });
@@ -105,7 +106,7 @@
         L.cols.forEach(function (c) {
           var f = c[0], a = { 'data-lk': k, 'data-li': i, 'data-lf': f, 'aria-label': LBL[f] + ' - ' + (row.name_ar || row.id || 'صف ' + (i + 1)) }, inp;
           if (f === 'active') { a.type = 'checkbox'; inp = el('input', a); inp.checked = !!row[f]; }
-          else { a.type = 'text'; if (c[2]) a.inputmode = 'decimal'; inp = el('input', a); inp.value = row[f] == null ? '' : row[f]; }
+          else { a.type = 'text'; if (c[2]) a.inputmode = 'decimal'; inp = el('input', a); inp.value = row[f] == null ? '' : row[f]; fitSize(inp); }
           r.appendChild(el('td', c[2] ? { 'class': 'num' } : {}, [inp]));
         });
         var b = el('button', { text: 'حذف', 'aria-label': 'حذف ' + (row.name_ar || row.id || 'الصف') });
@@ -132,7 +133,7 @@
       inp = el('textarea', a); inp.rows = 1; inp.value = v == null ? '' : v;
     } else {
       a.type = 'text'; if (NUMF.indexOf(f) >= 0 || f === 'percent') a.inputmode = 'decimal';
-      inp = el('input', a); inp.value = v == null ? '' : v;
+      inp = el('input', a); inp.value = v == null ? '' : v; fitSize(inp);
     }
     return inp;
   }
@@ -227,6 +228,7 @@
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
   function onEdit(e) {
     var t = e.target;
+    if (t.type === "text" && t.closest && t.closest(".tbl")) fitSize(t);
     if (t.dataset.sec) {
       var row = data[t.dataset.sec][+t.dataset.i], f = t.dataset.f;
       row[f] = t.type === 'checkbox' ? t.checked : t.value;
