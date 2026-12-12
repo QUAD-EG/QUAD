@@ -84,31 +84,23 @@ function checkSegmentArgs(seg, word, BAD, env = {}) {
     if (/NUL_/.test(t) && !(/^[0-9]?>>?NUL_$/.test(t) || (t === 'NUL_' && /^[0-9]?>>?$/.test(toks[i - 1] || '')))) return 'only redirecting to /dev/null is allowed';
   }
   // Database CLIs: sqlite3 takes only a relative db path + safe flags/dot-commands, psql only -f <relative file>/-d <name> and safe flags (no -c, no hosts, no urls).
+  // Database CLIs are read-only inspection only: no -init/-f (those would run an agent-written file with shell dot-commands or \!), no -c, no urls.
   if (cmd === 'sqlite3') {
     for (let i = 1; i < toks.length; i++) {
       const t = toks[i];
-      if (t === '-init') { if (!/^[\w][\w./-]*$/.test(toks[i + 1] || '')) return 'sqlite3 -init needs a relative file'; i++; continue; }
       if (/^-(readonly|bail|batch|echo|header|column|version|line|list|csv)$/.test(t)) continue;
       if (/^\.(schema|tables|indexes|indices|dbinfo|quit|exit|help)$/.test(t)) continue;
-      if (/^(:memory:|[\w][\w./-]*)$/.test(t)) continue;
-      return 'that sqlite3 argument is not allowed (no -cmd, no shell/read/output dot-commands)';
+      if (/^[\w][\w./-]*$/.test(t)) continue;
+      return 'that sqlite3 argument is not allowed (read-only inspection only: -readonly <db> .schema/.tables)';
     }
-    return null;
+    return toks.includes('-readonly') || toks.includes('-version') ? null : 'sqlite3 must run with -readonly (apply and test migrations with a node script instead)';
   }
-  if (cmd === 'psql') {
-    for (let i = 1; i < toks.length; i++) {
-      const t = toks[i];
-      if (t === '-f' || t === '-d') { if (!/^[\w][\w./-]*$/.test(toks[i + 1] || '')) return 'psql ' + t + ' needs a plain relative name'; i++; continue; }
-      if (/^(--version|-V|-X|-q|-1|-t|-A|--no-psqlrc|--quiet)$/.test(t)) continue;
-      if (t === '-v') { if (!/^ON_ERROR_STOP=1$/.test(toks[i + 1] || '')) return 'psql -v only supports ON_ERROR_STOP=1'; i++; continue; }
-      return 'that psql option is not allowed (use -f <file>; no -c, hosts or urls)';
-    }
-    return null;
-  }
+  if (cmd === 'psql') return toks.length === 2 && /^(--version|-V)$/.test(toks[1]) ? null : 'psql is limited to --version (apply and test migrations with a node script instead)';
   // Private client repo: only for devops after the owner's approval (QUAD_GUARD_GH=1 is set by the office only then).
   if (cmd === 'gh' || (cmd === 'git' && /^git (init|add|-c)\b/.test(seg))) {
     if (env.QUAD_GUARD_GH !== '1') return 'creating a repo is not allowed without the owner\'s approval';
-    if (/^gh repo create [A-Za-z0-9][A-Za-z0-9._-]{0,99} --private --source=(\.|deliverable) --push$/.test(seg)) return null;
+    const gm = /^gh repo create ([A-Za-z0-9][A-Za-z0-9._-]{0,99}) --private --source=(\.|deliverable) --push$/.exec(seg);
+    if (gm) return env.QUAD_GUARD_GH_NAME && gm[1] !== env.QUAD_GUARD_GH_NAME ? 'the repo name must be the one the owner approved' : null;
     if (/^git init$/.test(seg) || /^git add \.$/.test(seg) || /^git -c user\.name=QUAD -c user\.email=quad@local commit -m [\w-]+$/.test(seg)) return null;
     return 'only: git init, git add ., git -c user.name=QUAD -c user.email=quad@local commit -m <word>, gh repo create <name> --private --source=deliverable --push';
   }
@@ -165,6 +157,7 @@ function checkShellAllowlist(cmd, env = {}) {
   // `| tail -20` / `| head -n 5` as an output filter (numbers only, no file operand) is harmless and very common after test runs.
   const c2 = c.replace(/2>&1/g, ' ').replace(/\|\s*(tail|head)(\s+-n?\s*\d+)?\s*(?=$|&&|\|\||;)/g, ' ');
   const word = (seg, x) => seg === x || seg.startsWith(x + ' ');
+  if (/(^|[\s;&|])(git (init|add|-c)|gh repo)\b/.test(c2) && !/^cd deliverable( |$)/.test(c2.trim())) return 'repo commands must start with: cd deliverable &&';
   for (let seg of c2.split(/&&|\|\||[;|&]/)) {
     seg = seg.replace(/2>&1/g, '').replace(/\s+/g, ' ').trim();
     if (!seg) return 'empty command segment';

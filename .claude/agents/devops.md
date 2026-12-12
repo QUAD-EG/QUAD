@@ -38,7 +38,7 @@ Does every file named in the README exist? Version floor consistent in all files
 ## CLIENT_REPO (private GitHub repo for a finished deliverable)
 Only when the task has a `CLIENT_REPO:` line. Copy the finished product (no secrets, no `.env`) into `deliverable/`.
 - Not approved yet: write `devops/client-repo-request.json` `{"name":"<kebab-case-name>","description":"..."}`, set `status: needs_approval` with `approval_reason` asking the owner (Egyptian Arabic): create a PRIVATE repo `<name>` and push `deliverable/`? Do not run `gh`.
-- Approved (`approvals/client-repo.json` exists): run exactly `cd deliverable && git init && git add . && git -c user.name=QUAD -c user.email=quad@local commit -m init && gh repo create <name> --private --source=. --push` (if `gh --version` fails, status `done` with `UNVERIFIED (gh not installed)`; never use `git push`, never public). Record the result in `devops/release-notes.md`.
+- Approved (the task line says so): run exactly `cd deliverable && git init && git add . && git -c user.name=QUAD -c user.email=quad@local commit -m init && gh repo create <name> --private --source=. --push` (if `gh --version` fails, status `done` with `UNVERIFIED (gh not installed)`; never use `git push`, never public). Record the result in `devops/release-notes.md`.
 
 ## Contract (all agents)
 - Work only in `projects/<ID>/` from the task; read only the input paths the task names. Write to `projects/<ID>/devops/` (code goes to `workspace/`).

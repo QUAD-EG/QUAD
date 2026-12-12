@@ -34,8 +34,11 @@ test('mcp registry: role scoping, files stay inside the data dir', () => {
   }
   const c = r.configFor('qa'); assert.strictEqual(path.dirname(c.file), dir); assert.deepStrictEqual(c.names, ['playwright']);
   const cfg = JSON.parse(fs.readFileSync(c.file, 'utf8')).mcpServers.playwright;
-  assert.deepStrictEqual(cfg.args.slice(0, 2), ['-y', '@playwright/mcp@latest']);
+  assert.deepStrictEqual(cfg.args.slice(0, 2), ['-y', '@playwright/mcp@0.0.87']);
   assert.ok(!JSON.stringify(cfg).includes(TOKEN));
+  assert.ok(!fs.readdirSync(dir).some((f) => /^mcp-/.test(f) && fs.readFileSync(path.join(dir, f), 'utf8').includes(TOKEN)), 'token never written to mcp configs');
+  assert.strictEqual(r.configFor('uiux').env.FIGMA_API_KEY, TOKEN);
+  assert.ok(!/@latest/.test(JSON.stringify(cfg)));
   for (const f of fs.readdirSync(dir)) assert.ok(!f.includes('..'));
   assert.ok(!dir.startsWith(path.join(os.homedir(), '.claude')));
   r.setToggles({ playwright: false }); assert.deepStrictEqual(names('qa'), []);
@@ -119,13 +122,15 @@ test('server: tools routes (local only writes) and the screenshot route', async 
 
 test('guard: sqlite3/psql arguments and the gated client repo commands', () => {
   const ok = (c, e = {}) => guard.check({ tool_name: 'Bash', tool_input: { command: c } }, Object.assign({ QUAD_GUARD_SHELL: '1' }, e));
-  assert.strictEqual(ok('sqlite3 workspace/app.db .schema'), null);
-  assert.strictEqual(ok('sqlite3 -bail -init database/migrations/001_init.sql workspace/v.db .tables'), null);
-  for (const c of ['sqlite3 x.db .shell id', 'sqlite3 x.db -cmd .shell', 'sqlite3 x.db .read evil.sql', 'psql -c drop', 'psql postgres://u@h/db', 'psql -h evil -f a.sql']) assert.ok(ok(c), c);
-  assert.strictEqual(ok('psql -v ON_ERROR_STOP=1 -f database/migrations/001_init.sql -d app'), null);
+  assert.strictEqual(ok('sqlite3 -readonly workspace/v.db .tables'), null);
+  for (const c of ['sqlite3 -init a.sql x.db', 'sqlite3 workspace/app.db .schema']) assert.ok(ok(c), c);
+  for (const c of ['sqlite3 x.db .shell id', 'sqlite3 x.db -cmd .shell', 'sqlite3 x.db .read evil.sql', 'psql -c drop', 'psql postgres://u@h/db', 'psql -h evil -f a.sql', 'psql -f database/migrations/001_init.sql']) assert.ok(ok(c), c);
+  assert.strictEqual(ok('psql --version'), null);
   const gh = 'cd deliverable && git init && git add . && git -c user.name=QUAD -c user.email=quad@local commit -m init && gh repo create acme-site --private --source=. --push';
   assert.ok(ok(gh), 'blocked without the owner approval flag');
-  assert.strictEqual(ok(gh, { QUAD_GUARD_GH: '1' }), null);
+  assert.strictEqual(ok(gh, { QUAD_GUARD_GH: '1', QUAD_GUARD_GH_NAME: 'acme-site' }), null);
+  assert.ok(ok(gh, { QUAD_GUARD_GH: '1', QUAD_GUARD_GH_NAME: 'other' }), 'name must match the approval');
+  assert.ok(ok(gh.replace('cd deliverable && ', ''), { QUAD_GUARD_GH: '1' }), 'must start with cd deliverable');
   for (const c of ['gh repo create x --public --source=. --push', 'gh repo create x --private --source=/etc --push', 'gh auth token', 'gh api user', 'git push', 'git push origin main', 'git remote add o u']) assert.ok(ok(c, { QUAD_GUARD_GH: '1' }), c);
   assert.ok(ok('git push', { QUAD_GUARD_GH: '1' }) && ok('git init'));
 });

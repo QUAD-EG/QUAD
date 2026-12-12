@@ -14,7 +14,7 @@ const ROLE_SERVERS = { qa: ['playwright'], uiux: ['playwright', 'figma'], archit
 const FIGMA_RE = /^[^\s\u0000-\u001f\u007f]{8,300}$/;
 const ROLE_RE = /^[a-z][a-z0-9-]{1,30}$/;
 
-const mask = (t) => (t ? 'fig' + '••••' + (t.length > 8 ? t.slice(-4) : '') : '');
+const mask = (t) => (t ? 'fig••••' : '');
 
 function createMcpRegistry({ dataDir, platform = process.platform, exec, execFileImpl = execFile } = {}) {
   if (!dataDir) throw new Error('dataDir required');
@@ -51,9 +51,9 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
   function serverDefs(role) {
     const shots = role === 'qa' ? 'qa/screenshots' : 'uiux/screenshots';
     return {
-      playwright: () => ({ command: 'npx', args: ['-y', '@playwright/mcp@latest', '--headless', '--isolated', '--output-dir', shots] }),
-      context7: () => ({ command: 'npx', args: ['-y', '@upstash/context7-mcp@latest'] }),
-      figma: () => { const t = readFigma(); return t ? { command: 'npx', args: ['-y', 'figma-developer-mcp', '--stdio'], env: { FIGMA_API_KEY: t, FIGMA_ACCESS_TOKEN: t } } : null; },
+      playwright: () => ({ command: 'npx', args: ['-y', '@playwright/mcp@0.0.87', '--headless', '--isolated', '--output-dir', shots] }),
+      context7: () => ({ command: 'npx', args: ['-y', '@upstash/context7-mcp@4.9.9'] }),
+      figma: () => { const t = readFigma(); return t ? { command: 'npx', args: ['-y', 'figma-developer-mcp@0.13.2', '--stdio'], env: { FIGMA_API_KEY: '${FIGMA_API_KEY}' } } : null; },
     };
   }
   // Servers this role gets right now: allowed for the role AND enabled (figma: only with a saved token).
@@ -74,7 +74,7 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
     const servers = serversFor(role), names = Object.keys(servers);
     const file = configPath(role);
     atomic(file, JSON.stringify({ mcpServers: servers }, null, 2) + '\n');
-    return names.length ? { file, names } : null;
+    return names.length ? { file, names, env: names.includes('figma') ? { FIGMA_API_KEY: readFigma() } : {} } : null;
   }
   function probe(cmd, args, timeout = 2500) {
     return new Promise((resolve) => {

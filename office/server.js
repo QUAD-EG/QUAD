@@ -624,7 +624,7 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     try {
       child = require('child_process').spawn(cmd ? (process.env.ComSpec || 'cmd.exe') : bin,
         cmd ? ['/d', '/s', '/c', '""' + bin + '" ' + args.map((a) => (/[\s,]/.test(a) ? '"' + a + '"' : a)).join(' ') + '"'] : args,
-        { cwd, env: guard ? { ...childEnv(), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '', QUAD_GUARD_GH: gh && shell && !secret && !selfImprove ? '1' : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+        { cwd, env: guard ? { ...childEnv(), ...(mcp && mcp.env ? mcp.env : {}), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '', QUAD_GUARD_GH: gh && shell && !secret && !selfImprove ? '1' : '', QUAD_GUARD_GH_NAME: gh && shell && !secret && !selfImprove ? String(gh) : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { return resolve({ ok: false, err: e.message }); }
     let out = '', errOut = '', done = false;
     const end = (r) => { if (!done) { done = true; resolve(r); } };
