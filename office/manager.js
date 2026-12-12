@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const WEB_TOOLS = 'Read,Glob,Grep,WebSearch,WebFetch';
-const ACTION_TYPES = ['create_project', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'remove_skill', 'self_improve'];
+const ACTION_TYPES = ['create_project', 'draft_project', 'attach_meeting', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'remove_skill', 'self_improve'];
 const TASK_STATUS = ['open', 'doing', 'done'];
 // Same screening as the pipeline: forbidden work is refused before any project folder is created.
 const FORBIDDEN_RE = /forex|فوركس|trading|تداول|\bcfd\b|crypto|كريبتو|casino|كازينو|قمار|مراهن|betting|lottery|يانصيب|\briba\b|ربا|خمر|alcohol|pork|لحم خنزير|adult|إباحي/i;
@@ -257,21 +257,53 @@ function createManager(deps) {
     for (const n of names) { const m = /^P-(\d+)$/.exec(n); if (m) max = Math.max(max, parseInt(m[1], 10)); }
     return 'P-' + String(max + 1).padStart(3, '0');
   }
-  function createProject(request, title, meetingId) {
-    let req = txt(request, 2000);
+  // opts.embed=false: the request already carries the meeting summary (owner-edited draft), so the minutes only go to constraints.md.
+  function createProject(request, title, meetingId, opts) {
+    const o = opts || {};
+    let req = txt(request, 4000);
     if (req.length < 3) return { ok: false, err: 'طلب المشروع قصير' };
     const mm = meetingId ? readMeeting(String(meetingId)) : null;
     if (meetingId && !(mm && mm.minutes)) return { ok: false, err: 'الاجتماع مش موجود أو لسه ماخلصش، مفيش محضر' };
-    if (mm && mm.minutes) req += '\n\nقيود من اجتماع (إلزامية):\n' + minutesText(mm);
-    if (FORBIDDEN_RE.test(req)) return { ok: false, err: 'الطلب ده من الشغل الممنوع عندنا، فمتسجلش' };
+    if (mm && mm.minutes && o.embed !== false) req += '\n\nقيود من اجتماع (إلزامية):\n' + minutesText(mm);
+    let cons = mm && mm.minutes ? minutesText(mm) : '';
+    if (o.constraints) { const c = txt(o.constraints, 4000); if (c) cons = cons ? cons + '\n\n' + c : c; }
+    if (FORBIDDEN_RE.test(req) || FORBIDDEN_RE.test(cons)) return { ok: false, err: 'الطلب ده من الشغل الممنوع عندنا، فمتسجلش' };
     const id = nextProjectId();
     const dir = path.join(PROJECTS, id);
     const at = iso();
     // every file is written atomically; status.json goes last so a crash never leaves a half-made project that looks complete
     writeAtomic(path.join(dir, 'input', 'request.txt'), req + '\n');
-    if (mm && mm.minutes) writeAtomic(path.join(dir, 'input', 'constraints.md'), minutesText(mm) + '\n');
+    if (cons) writeAtomic(path.join(dir, 'input', 'constraints.md'), cons + '\n');
     writeAtomic(path.join(dir, 'log.md'), `# ${id}${txt(title, 120) ? ' - ' + txt(title, 120) : ''}\n\nmode: live\n\n${at} | manager | queued | اتسجل من شات المدير\n`);
     writeAtomic(path.join(dir, 'status.json'), JSON.stringify({ project_id: id, created_at: at, mode: 'live', current_stage: null, state: 'queued', stages: [], pending_approval: null }, null, 2) + '\n');
+    return { ok: true, id };
+  }
+
+  const readText = (f) => { try { return fs.readFileSync(f, 'utf-8'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+  function getBrief(id) {
+    if (!/^P-\d+$/.test(id || '')) return { ok: false, code: 400, err: 'رقم المشروع غلط' };
+    const dir = path.join(PROJECTS, id);
+    if (!fs.existsSync(path.join(dir, 'status.json'))) return { ok: false, code: 404, err: 'المشروع مش موجود' };
+    let st = {}; try { st = JSON.parse(readText(path.join(dir, 'status.json'))); } catch { /* unreadable status */ }
+    return { ok: true, id, state: st.state || null, request: readText(path.join(dir, 'input', 'request.txt')).trim(), constraints: readText(path.join(dir, 'input', 'constraints.md')).trim() };
+  }
+  // Owner edits the project summary before it starts. Never while running; forbidden work is re-screened on every write.
+  function writeBrief(id, request, constraints) {
+    if (!/^P-\d+$/.test(id || '')) return { ok: false, code: 400, err: 'رقم المشروع غلط' };
+    const dir = path.join(PROJECTS, id);
+    let st; try { st = JSON.parse(readText(path.join(dir, 'status.json'))); } catch { st = null; }
+    if (!st) return { ok: false, code: 404, err: 'المشروع مش موجود' };
+    if (st.state === 'running') return { ok: false, code: 409, err: 'المشروع شغّال دلوقتي، مينفعش يتعدّل' };
+    const req = typeof request === 'string' ? request.trim() : '';
+    if (req.length < 3 || req.length > 4000) return { ok: false, code: 400, err: 'ملخص المشروع لازم يكون من 3 لـ 4000 حرف' };
+    let cons;
+    if (constraints !== undefined && constraints !== null) {
+      if (typeof constraints !== 'string' || constraints.trim().length > 4000) return { ok: false, code: 400, err: 'القيود لازم تكون لحد 4000 حرف' };
+      cons = constraints.trim();
+    }
+    if (FORBIDDEN_RE.test(req) || (cons && FORBIDDEN_RE.test(cons))) return { ok: false, code: 400, err: 'الطلب ده من الشغل الممنوع عندنا، فمتسجلش' };
+    writeAtomic(path.join(dir, 'input', 'request.txt'), req + '\n');
+    if (cons !== undefined) writeAtomic(path.join(dir, 'input', 'constraints.md'), cons ? cons + '\n' : '');
     return { ok: true, id };
   }
 
@@ -296,6 +328,36 @@ function createManager(deps) {
     appendAtomic(path.join(dir, 'input', 'constraints.md'), `\n## ${meetingId}\n${block}\n`);
     appendAtomic(path.join(dir, 'input', 'request.txt'), `\nقيود من اجتماع (إلزامية):\n${block}\n`);
     return { ok: true };
+  }
+
+  // Closed meeting -> existing project: minutes go to constraints.md + meeting-context.md; replan resets the planning stages.
+  function attachMeeting(project, meetingId, replan) {
+    if (!/^P-\d+$/.test(project || '')) return { ok: false, code: 400, err: 'رقم المشروع غلط' };
+    if (!idOk(meetingId)) return { ok: false, code: 400, err: 'رقم الاجتماع غلط' };
+    const m = readMeeting(meetingId);
+    if (!m) return { ok: false, code: 404, err: 'الاجتماع مش موجود' };
+    if (!m.minutes) return { ok: false, code: 400, err: 'الاجتماع لسه ماخلصش، مفيش محضر' };
+    const dir = path.join(PROJECTS, project), sf = path.join(dir, 'status.json');
+    let st; try { st = JSON.parse(readText(sf)); } catch { st = null; }
+    if (!st) return { ok: false, code: 404, err: 'المشروع مش موجود' };
+    if (st.state === 'running') return { ok: false, code: 409, err: 'المشروع شغّال دلوقتي، استنى لحد ما يقف عند موافقة وبعدين أرفق' };
+    const block = minutesText(m);
+    if (FORBIDDEN_RE.test(block)) return { ok: false, code: 400, err: 'المحضر فيه شغل ممنوع عندنا، فمتضافش' };
+    const add = (f, t) => writeAtomic(f, readText(f) + t);
+    add(path.join(dir, 'input', 'constraints.md'), `\n## ${meetingId}\n${block}\n`);
+    add(path.join(dir, 'input', 'meeting-context.md'), `\n## ${meetingId} (${iso()})\n${block}\n`);
+    let replanned = false;
+    if (replan === true) {
+      st.replan = { at: iso(), meeting: meetingId };
+      if (st.state === 'queued' || st.state === 'waiting_approval' || st.state === 'needs_approval') {
+        const hold = st.pending_approval && st.pending_approval.stage;
+        for (const r of Array.isArray(st.stages) ? st.stages : []) {
+          if ((r.name === 'orchestrator' || r.name === 'requirements') && r.name !== hold && r.status !== 'running') { r.status = 'pending'; replanned = true; }
+        }
+      }
+      writeAtomic(sf, JSON.stringify(st, null, 2) + '\n');
+    }
+    return { ok: true, replanned };
   }
 
   // ---- manager tasks ----
@@ -329,6 +391,8 @@ function createManager(deps) {
   }
 
   // ---- manager chat ----
+  // Socratic discovery (from skills/superpowers/brainstorming): never guess requirements; draft first, start only on explicit go.
+  const DISCOVERY = 'DISCOVERY FIRST (never guess requirements). When Amr asks for a new project and any key detail is missing (target users, core features, platform/stack preference, integrations, timeline/constraints), ask 3-5 short clarifying questions in Arabic, one line each, and emit NO create_project / draft_project yet. Once he answered or gave a complete brief, emit draft_project with a clear summary (goal, users, features, platform, integrations, constraints, assumptions marked as assumptions): it only saves an editable draft that Amr reviews in the Projects window ("تعديل الملخص") and starts himself. Emit create_project (starts immediately) ONLY when he explicitly says "ابدأ فوراً" / "start now" after seeing the summary. To use a closed meeting: draft_project with "meeting" for a new project, attach_meeting (replan true only if he wants the plan redone) for an existing one.';
   function managerPrompt(ids, ctx, ch, persona) {
     return [
       persona ? `EMPLOYEE CHAT. You are ${persona.id} (${persona.title}) of QUAD, chatting with the owner Amr in your own chat. ${persona.body || ''}\nWhat Amr orders you, you do: inside your role execute it; anything else you hand to the manager by emitting the same action yourself (the server runs it for the company).`
@@ -336,11 +400,14 @@ function createManager(deps) {
       'Reply in Egyptian Arabic, short (1-5 sentences). Understand what he asks and do it inside the company: create a project from what you discussed, open a meeting, assign or follow up tasks, post to the team, close a meeting with minutes.',
       'You may research on the web with WebSearch/WebFetch when it helps. You may NOT send or publish anything, post on social media, spend money, or create accounts: for those say you need his explicit go-ahead in words.',
       'Refuse and say why any forbidden work (trading or forex, gambling, riba, alcohol, pork, adult content, anything against Islam).',
+      DISCOVERY,
       'create_project starts the full company pipeline by itself (intake, quote, plan, design, code, review, QA, devops, drafts). It stops only at owner gates (quote, prototype, launch, invoice, review problems) that Amr answers himself with the approve/edit/reject buttons shown under this chat (or in "في انتظارك"), or by simply writing "موافق" / "ارفض" / "عدل: ..." in plain words. You can never approve, reject or edit a gate yourself: tell him to press the buttons when something waits. Never tell him to type commands or slash commands.',
       persona ? '' : 'install_skill: only when Amr asks for a capability that a public skill gives, after you found its SKILL.md on GitHub (https raw/blob link ending in SKILL.md). The server checks and logs it; never invent URLs.',
       'You do not write files yourself. The server runs the internal actions you list. Only include the block when he asked for internal work. End your reply with ONE block exactly like this:',
       '```actions',
-      '[{"type":"create_project","title":"...","request":"full brief"},',
+      '[{"type":"draft_project","title":"...","request":"full brief summary","meeting":"<closed meeting id, optional>"},',
+      ' {"type":"create_project","title":"...","request":"full brief"},',
+      ' {"type":"attach_meeting","project":"P-001","meeting":"<closed meeting id>","replan":false},',
       ' {"type":"start_project","id":"P-001"},',
       persona ? '' : ' {"type":"install_skill","url":"https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>/SKILL.md","name":"optional-slug"},',
       persona ? '' : ' {"type":"remove_skill","name":"slug"},',
@@ -368,6 +435,14 @@ function createManager(deps) {
         const p = pipeline(), st = p ? p.start(r.id) : { ok: false, err: 'التشغيل مش متوصّل' };
         return st.ok ? `✔ اتسجل مشروع ${r.id} وبدأ يشتغل. هتلاقي التقدم في شات الفريق، والموافقات في "في انتظارك"`
           : `✔ اتسجل مشروع ${r.id} بس ما بدأش: ${st.err}`;
+      }
+      if (a.type === 'draft_project') {
+        const r = createProject(a.request, a.title, a.meeting);
+        return r.ok ? `✔ اتسجل مسودة مشروع ${r.id} ومابدأتش. راجع الملخص وعدّله في شاشة المشاريع (زرار "تعديل الملخص") وبعدين اعتمده، أو قولّي "ابدأ فوراً"` : '✖ ' + r.err;
+      }
+      if (a.type === 'attach_meeting') {
+        const r = attachMeeting(a.project, a.meeting, a.replan === true);
+        return r.ok ? `✔ محضر الاجتماع اتضاف لمشروع ${a.project}${a.replan === true ? (r.replanned ? ' واتجهّزت إعادة التخطيط' : ' (إعادة التخطيط اتسجّلت)') : ''}` : '✖ ' + r.err;
       }
       if (a.type === 'add_constraints') {
         const r = addConstraints(a.project, a.meeting);
@@ -470,7 +545,7 @@ function createManager(deps) {
   return {
     readMeeting, createMeeting, replyMeeting, replyGroup, pickSpeakers, endMeeting, replyManager, createProject,
     listTasks, setTaskStatus, deleteMeeting, deleteTask, splitActions, execAction, nextProjectId,
-    agentTitle: titleOf, addConstraints, isEndWords,
+    agentTitle: titleOf, addConstraints, attachMeeting, getBrief, writeBrief, isEndWords,
     wire: (x) => Object.assign(deps, x),
   };
 }

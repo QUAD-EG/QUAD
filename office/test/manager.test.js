@@ -224,3 +224,60 @@ test('endMeeting caps the history it sends to the model', async () => {
   assert.ok(p.includes('رسالة رقم 399') && !p.includes('رسالة رقم 100 '));
   assert.ok(/Summary of 341 earlier messages/.test(p));
 });
+
+// ---- discovery-first: draft_project, attach_meeting, brief editing ----
+function closedMeeting(t, id = 'm1') {
+  fs.mkdirSync(path.join(t.DATA, 'meetings'), { recursive: true });
+  fs.writeFileSync(path.join(t.DATA, 'meetings', id + '.json'), JSON.stringify({ id, title: 'خطة', status: 'closed', at: 'x', attendees: [], minutes: { summary: 'ملخص الاجتماع', decisions: ['نستخدم Node'], tasks: [{ owner: 'backend', task: 'API' }] } }));
+}
+
+test('draft_project creates a queued project and never calls pipeline.start', async () => {
+  const t = setup([]);
+  let started = 0; t.mgr.wire({ pipeline: { start: () => { started++; return { ok: true }; } } });
+  const msg = await t.mgr.execAction({ type: 'draft_project', title: 'عيادة', request: 'Website for a dental clinic with booking' });
+  assert.match(msg, /^✔.*P-001/);
+  assert.strictEqual(started, 0);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(t.PROJECTS, 'P-001', 'status.json'), 'utf-8')).state, 'queued');
+  assert.match(await t.mgr.execAction({ type: 'draft_project', request: 'forex bot' }), /^✖/);
+  await t.mgr.execAction({ type: 'create_project', request: 'Another website for a shop' });
+  assert.strictEqual(started, 1); // create_project (explicit start now) still starts
+});
+
+test('manager prompt demands clarifying questions first and lists draft_project / attach_meeting', async () => {
+  const t = setup([ok('أسئلة')]);
+  t.chats.manager = [{ from: 'owner', text: 'عايز موقع' }];
+  await t.mgr.replyManager('manager');
+  const p = t.calls[0].prompt;
+  assert.match(p, /3-5 short clarifying questions/); assert.match(p, /draft_project/); assert.match(p, /attach_meeting/);
+});
+
+test('attach_meeting writes constraints.md + meeting-context.md; replan resets planning stages', async () => {
+  const t = setup([]); closedMeeting(t);
+  await t.mgr.execAction({ type: 'draft_project', request: 'Website for a dental clinic' });
+  const sf = path.join(t.PROJECTS, 'P-001', 'status.json');
+  const st = JSON.parse(fs.readFileSync(sf, 'utf-8')); st.stages = [{ name: 'orchestrator', status: 'done' }, { name: 'requirements', status: 'done' }, { name: 'backend', status: 'done' }]; fs.writeFileSync(sf, JSON.stringify(st));
+  const msg = await t.mgr.execAction({ type: 'attach_meeting', project: 'P-001', meeting: 'm1', replan: true });
+  assert.match(msg, /^✔/);
+  for (const f of ['constraints.md', 'meeting-context.md']) assert.match(fs.readFileSync(path.join(t.PROJECTS, 'P-001', 'input', f), 'utf-8'), /نستخدم Node/);
+  const s2 = JSON.parse(fs.readFileSync(sf, 'utf-8'));
+  assert.deepStrictEqual(s2.stages.map((r) => r.status), ['pending', 'pending', 'done']);
+  assert.ok(s2.replan);
+  assert.match(await t.mgr.execAction({ type: 'attach_meeting', project: 'P-009', meeting: 'm1' }), /^✖/);
+  assert.match(await t.mgr.execAction({ type: 'attach_meeting', project: 'P-001', meeting: 'nope' }), /^✖/);
+});
+
+test('writeBrief edits request/constraints, 409 while running, forbidden and bad sizes rejected', async () => {
+  const t = setup([]); await t.mgr.execAction({ type: 'draft_project', request: 'Website for a dental clinic' });
+  const r = t.mgr.writeBrief('P-001', 'New summary for the clinic site', 'must be RTL');
+  assert.ok(r.ok);
+  assert.deepStrictEqual(t.mgr.getBrief('P-001').request, 'New summary for the clinic site');
+  assert.strictEqual(t.mgr.getBrief('P-001').constraints, 'must be RTL');
+  assert.strictEqual(t.mgr.writeBrief('P-001', 'forex signals').code, 400);
+  assert.strictEqual(t.mgr.writeBrief('P-001', 'ok summary', 'تداول').code, 400);
+  assert.strictEqual(t.mgr.writeBrief('P-001', 'ab').code, 400);
+  assert.strictEqual(t.mgr.writeBrief('P-001', 'x'.repeat(4001)).code, 400);
+  assert.strictEqual(t.mgr.writeBrief('bad', 'abc def').code, 400);
+  assert.strictEqual(t.mgr.getBrief('P-001').request, 'New summary for the clinic site'); // untouched by rejects
+  const sf = path.join(t.PROJECTS, 'P-001', 'status.json'); const st = JSON.parse(fs.readFileSync(sf, 'utf-8')); st.state = 'running'; fs.writeFileSync(sf, JSON.stringify(st));
+  assert.strictEqual(t.mgr.writeBrief('P-001', 'changed while running').code, 409);
+});

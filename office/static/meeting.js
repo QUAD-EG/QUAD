@@ -88,6 +88,33 @@
     }
     lst('القرارات', mn ? mn.decisions : m.decisions, String);
     lst('المهام', mn ? mn.tasks : m.actions, function (t) { return nameOf(t.owner || t.agent) + ': ' + t.task + (t.due ? ' (لحد ' + t.due + ')' : ''); });
+    if (mn && m.status === 'closed') renderAttach(box, m, mn);
+  }
+
+  // Closed meeting -> new project draft, or attached to an existing project (optionally re-planning it).
+  function renderAttach(box, m, mn) {
+    var mk = el('button', null, 'إنشاء مشروع من الاجتماع'); mk.type = 'button';
+    mk.onclick = function () {
+      var L = [mn.summary || m.title || ''];
+      if (mn.decisions && mn.decisions.length) { L.push('القرارات:'); mn.decisions.forEach(function (d) { L.push('- ' + d); }); }
+      if (mn.tasks && mn.tasks.length) { L.push('المهام:'); mn.tasks.forEach(function (t) { L.push('- ' + nameOf(t.owner) + ': ' + t.task + (t.due ? ' (لحد ' + t.due + ')' : '')); }); }
+      if (typeof window.officeDraft === 'function') window.officeDraft({ request: L.join('\n'), meeting: m.id, title: m.title });
+    };
+    var row = el('div', 'mt-attach'), sel = el('select'), cb = el('input'), lb = el('label'), go = el('button', null, 'إرفاق'), out = el('small');
+    sel.setAttribute('aria-label', 'مشروع قائم'); cb.type = 'checkbox'; go.type = 'button'; out.setAttribute('role', 'status');
+    lb.append(cb, document.createTextNode(' تحديث الخطة (إعادة التخطيط)'));
+    fetch('/api/projects', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : []; }).then(function (l) {
+      var o0 = el('option', null, 'إرفاق بمشروع قائم…'); o0.value = ''; sel.append(o0);
+      (Array.isArray(l) ? l : []).forEach(function (p) { var o = el('option', null, p.id + (p.title ? ' - ' + p.title : '')); o.value = p.id; sel.append(o); });
+    }).catch(function () { out.textContent = 'تعذّر تحميل المشاريع'; });
+    go.onclick = function () {
+      if (!sel.value) { out.textContent = 'اختار مشروع الأول'; return; }
+      go.disabled = true; out.textContent = '…';
+      fetch('/api/projects/' + encodeURIComponent(sel.value) + '/attach-meeting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ meetingId: m.id, replan: cb.checked }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error((j.errors && j.errors[0]) || 'فشل'); return j; }); })
+        .then(function (j) { out.textContent = 'اتضاف المحضر للمشروع' + (j.replanned ? ' واتجهّزت إعادة التخطيط' : ''); go.disabled = false; }, function (e) { out.textContent = e.message; go.disabled = false; });
+    };
+    row.append(mk, sel, lb, go, out); box.append(row);
   }
 
   // ---- read new replies aloud (Egyptian voices in Edge: Shakir / Salma) ----

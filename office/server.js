@@ -951,6 +951,7 @@ function handle(req, res) {
     if (urlPath === '/api/skills') return send(res, 200, skills.list());
     if (urlPath === '/api/agents') return send(res, 200, agents());
     if (urlPath === '/api/projects') return send(res, 200, projects());
+    { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
     { const fm = /^\/api\/projects\/(P-\d+)\/file$/.exec(urlPath);
       if (fm) {
         const rel = (query.split('&').find((x) => x.startsWith('path=')) || '').slice(5);
@@ -1117,11 +1118,29 @@ function handle(req, res) {
   if (method === 'POST' && urlPath === '/api/selftest') { if (remote.isRemote(req)) return send(res, 403, { errors: ['local only'] }); const r = selfTest.run(); return r.then ? r.then((x) => send(res, x.ok ? 202 : x.code || 400, x.ok ? selfTest.status() : { errors: [x.err] })) : send(res, 202, selfTest.status()); }
   if (method === 'POST' && urlPath === '/api/projects/new') {
     return readBody(req, res, (data) => {
-      const r = manager.createProject(isObj(data) ? data.request : '', isObj(data) ? data.title : '');
+      const d = isObj(data) ? data : {};
+      const r = manager.createProject(d.request, d.title, typeof d.meeting === 'string' && d.meeting ? d.meeting : undefined, { embed: !d.meeting, constraints: typeof d.constraints === 'string' ? d.constraints : '' });
       if (!r.ok) return send(res, 400, { errors: [r.err] });
+      if (d.startNow !== true) return send(res, 200, { id: r.id, started: false, draft: true, note: null });
       const st = pipeline.start(r.id);
       send(res, 200, { id: r.id, started: st.ok, note: st.ok ? null : st.err });
     });
+  }
+  { const bm = /^\/api\/projects\/(P-\d+)\/(brief|attach-meeting)$/.exec(urlPath);
+    if (bm && method === 'POST' && bm[2] === 'attach-meeting') {
+      return readBody(req, res, (data) => {
+        const d = isObj(data) ? data : {};
+        const r = manager.attachMeeting(bm[1], d.meetingId, d.replan === true);
+        send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] });
+      });
+    }
+    if (bm && method === 'PUT' && bm[2] === 'brief') {
+      return readBody(req, res, (data) => {
+        const d = isObj(data) ? data : {};
+        const r = manager.writeBrief(bm[1], d.request, d.constraints);
+        send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] });
+      });
+    }
   }
   if (method === 'POST' && urlPath === '/api/routine') {
     return readBody(req, res, (data) => {

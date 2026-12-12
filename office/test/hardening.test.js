@@ -130,3 +130,43 @@ test('UI wiring: /pricing-calc.js is served; dock has providers + remote; pricin
   assert.match(fs.readFileSync(path.join(SRC, 'static', 'office.css'), 'utf-8'), /#dock\{max-width:calc\(100vw - 24px\);overflow-x:auto/);
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(fs.readFileSync(path.join(SRC, 'static', 'chat.js'), 'utf-8')), 'chat.js must build DOM nodes only');
 });
+
+test('brief API end to end: draft not auto-started, edit, 409 running, forbidden rejected, attach meeting', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-brief-'));
+  const off = path.join(root, 'office');
+  fs.mkdirSync(path.join(off, 'static'), { recursive: true });
+  for (const f of fs.readdirSync(SRC)) if (f.endsWith('.js') || f.endsWith('.json')) fs.copyFileSync(path.join(SRC, f), path.join(off, f));
+  fs.writeFileSync(path.join(off, 'static', 'index.html'), '<!doctype html>');
+  fs.mkdirSync(path.join(root, 'company')); fs.writeFileSync(path.join(root, 'company', 'pricing.json'), '{}');
+  fs.mkdirSync(path.join(off, 'data', 'meetings'), { recursive: true });
+  fs.writeFileSync(path.join(off, 'data', 'meetings', 'm1.json'), JSON.stringify({ id: 'm1', title: 'خطة', status: 'closed', attendees: [], minutes: { summary: 'ملخص الاجتماع', decisions: ['نستخدم Node'], tasks: [] } }));
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(off, 'server.js'), '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
+  t.after(() => child.kill());
+  for (let i = 0; i < 100 && !/Serving on/.test(log) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(log, /Serving on/);
+  const call = (method, p, body) => new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body);
+    const rq = http.request({ host: '127.0.0.1', port, path: p, method, headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {} }, (res) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => { const s = Buffer.concat(c).toString(); let j = null; try { j = JSON.parse(s); } catch { /* not json */ } resolve({ status: res.statusCode, json: j }); }); });
+    rq.on('error', reject); if (data) rq.write(data); rq.end();
+  });
+  const st = () => JSON.parse(fs.readFileSync(path.join(root, 'projects', 'P-001', 'status.json'), 'utf-8'));
+  const n = await call('POST', '/api/projects/new', { request: 'Website for a dental clinic with booking' });
+  assert.strictEqual(n.status, 200); assert.strictEqual(n.json.started, false); assert.strictEqual(n.json.draft, true);
+  assert.strictEqual(st().state, 'queued');
+  const g = await call('GET', '/api/projects/P-001/brief'); assert.strictEqual(g.status, 200); assert.match(g.json.request, /dental/);
+  const put = await call('PUT', '/api/projects/P-001/brief', { request: 'Edited summary of the clinic site', constraints: 'RTL only' });
+  assert.strictEqual(put.status, 200);
+  assert.strictEqual(fs.readFileSync(path.join(root, 'projects', 'P-001', 'input', 'request.txt'), 'utf-8').trim(), 'Edited summary of the clinic site');
+  assert.strictEqual((await call('PUT', '/api/projects/P-001/brief', { request: 'forex signals bot' })).status, 400);
+  assert.strictEqual((await call('PUT', '/api/projects/P-001/brief', { request: 'x' })).status, 400);
+  assert.strictEqual((await call('PUT', '/api/projects/P-099/brief', { request: 'abc def' })).status, 404);
+  const at = await call('POST', '/api/projects/P-001/attach-meeting', { meetingId: 'm1', replan: true });
+  assert.strictEqual(at.status, 200);
+  for (const f of ['constraints.md', 'meeting-context.md']) assert.match(fs.readFileSync(path.join(root, 'projects', 'P-001', 'input', f), 'utf-8'), /نستخدم Node/);
+  assert.strictEqual((await call('POST', '/api/projects/P-001/attach-meeting', { meetingId: 'zzz' })).status, 404);
+  const s = st(); s.state = 'running'; fs.writeFileSync(path.join(root, 'projects', 'P-001', 'status.json'), JSON.stringify(s));
+  assert.strictEqual((await call('PUT', '/api/projects/P-001/brief', { request: 'edit during run' })).status, 409);
+  assert.strictEqual((await call('POST', '/api/projects/P-001/attach-meeting', { meetingId: 'm1' })).status, 409);
+});
