@@ -347,3 +347,9 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .tbl td:has(button){white-space:nowrap}
 .tbl.calc-out,.calc .tbl{overflow-x:auto}
 .calc .tbl td{white-space:normal;overflow-wrap:anywhere}
+
+.pj-modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:12px}
+.pj-modal[hidden]{display:none}
+.pj-modal-box{background:#fff;color:#111827;border-radius:10px;padding:14px;width:min(640px,100%);max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.pj-modal-box textarea{width:100%;box-sizing:border-box;font:inherit}
+.mt-attach{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}

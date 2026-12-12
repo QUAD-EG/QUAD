@@ -63,6 +63,21 @@
       <input type="month" id="pjMonth">
       <button type="button" id="pjReport">تقرير الشهر</button>
     </div>
+    <div id="pjDraftModal" class="pj-modal" role="dialog" aria-modal="true" aria-label="مراجعة ملخص المشروع" hidden>
+      <div class="pj-modal-box">
+        <h3 id="pjDraftTitle">ملخص المشروع</h3>
+        <label for="pjDraftReq">ملخص المشروع (هو اللي الموظفين هيشتغلوا عليه)</label>
+        <textarea id="pjDraftReq" rows="9" maxlength="4000"></textarea>
+        <label for="pjDraftCons">قيود من الاجتماعات (اختياري)</label>
+        <textarea id="pjDraftCons" rows="4" maxlength="4000"></textarea>
+        <small id="pjDraftMsg" role="status"></small>
+        <div class="bar">
+          <button type="button" id="pjDraftSave">حفظ كمسودة</button>
+          <button type="button" id="pjDraftGo" class="primary">اعتماد وبدء المشروع</button>
+          <button type="button" id="pjDraftCancel">إلغاء</button>
+        </div>
+      </div>
+    </div>
     <div id="pjConfirm" class="confirm" role="alertdialog" aria-label="تأكيد التشغيل" hidden>
       <span>هيستهلك توكنز من حسابك. تكمّل؟</span>
       <button type="button" id="pjYes" class="primary">تمام</button><button type="button" id="pjNo">إلغاء</button>

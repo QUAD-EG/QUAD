@@ -51,19 +51,47 @@
   function cancel() { pending = null; $('#pjConfirm').hidden = true; }
   function send() {
     var body = pending; cancel(); if (!body) return;
-    if (body.kind === 'new') {
-      msg('بنسجّل المشروع ونشغّله…');
-      post('/api/projects/new', { request: body.request }).then(function (j) {
-        msg(j.started ? 'المشروع ' + j.id + ' اتسجل وبدأ يشتغل. التقدم هنا وفي شات الفريق، والموافقات في "في انتظارك".' : 'المشروع ' + j.id + ' اتسجل بس ما بدأش: ' + j.note, j.started ? 'ok' : 'pj-err');
-        $('#pjReq').value = ''; loadProjects();
-      }, function (e) { msg(e.message, 'pj-err'); });
-      return;
-    }
     msg('بنشغّل ' + (body.kind === 'daily' ? 'الروتين اليومي' : 'تقرير الشهر') + '…');
     post('/api/routine', { kind: body.kind, month: body.month }).then(function () {
       msg((body.kind === 'daily' ? 'الروتين اليومي' : 'تقرير الشهر') + ' شغّال. النتيجة في شات الفريق، والمسودات مستنياك.', 'ok');
     }, function (e) { msg(e.message, 'pj-err'); });
   }
+  /* ---------- editable summary review (draft) ---------- */
+  var draft = null; // { id?, request, constraints, meeting?, title? }
+  function dmsg(t, bad) { var m = $('#pjDraftMsg'); m.textContent = t || ''; m.className = bad ? 'pj-err' : ''; }
+  function openDraft(d) {
+    draft = { id: d.id || null, meeting: d.meeting || null, title: d.title || '' };
+    $('#pjDraftReq').value = d.request || ''; $('#pjDraftCons').value = d.constraints || '';
+    dmsg(''); $('#pjDraftSave').disabled = false; $('#pjDraftGo').disabled = false;
+    if (typeof window.officeShowTab === 'function') window.officeShowTab('projects'); else { var tb = document.querySelector('[data-tab="projects"]'); if (tb) tb.click(); }
+    $('#pjDraftModal').hidden = false; $('#pjDraftReq').focus();
+  }
+  window.officeDraft = openDraft;
+  function closeDraft() { $('#pjDraftModal').hidden = true; draft = null; }
+  function draftSubmit(start) {
+    var d = draft; if (!d) return;
+    var request = $('#pjDraftReq').value.trim(), constraints = $('#pjDraftCons').value.trim();
+    if (request.length < 3) { dmsg('اكتب ملخص المشروع الأول', true); return; }
+    $('#pjDraftSave').disabled = true; $('#pjDraftGo').disabled = true; dmsg('…');
+    var p;
+    if (d.id) {
+      p = fetch('/api/projects/' + encodeURIComponent(d.id) + '/brief', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: request, constraints: constraints }) })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error((j.errors && j.errors[0]) || 'فشل'); return { id: d.id }; }); })
+        .then(function (j) { return start ? post('/api/projects/' + encodeURIComponent(d.id) + '/start').then(function () { return { id: j.id, started: true }; }) : { id: j.id, started: false }; });
+    } else {
+      p = post('/api/projects/new', { request: request, constraints: constraints, meeting: d.meeting || undefined, title: d.title || undefined, startNow: start });
+    }
+    p.then(function (j) {
+      closeDraft();
+      msg(j.started ? 'المشروع ' + j.id + ' اتسجل وبدأ يشتغل. التقدم هنا وفي شات الفريق، والموافقات في "في انتظارك".' : j.note ? 'المشروع ' + j.id + ' اتسجل بس ما بدأش: ' + j.note : 'المشروع ' + j.id + ' اتحفظ كمسودة. اضغط "تعديل الملخص" أو "ابدأ المشروع" وقت ما تحب.', j.started || !j.note ? 'ok' : 'pj-err');
+      $('#pjReq').value = ''; loadProjects();
+    }, function (e) { dmsg(e.message, true); $('#pjDraftSave').disabled = false; $('#pjDraftGo').disabled = false; });
+  }
+  function editDraft(id) {
+    fetch('/api/projects/' + encodeURIComponent(id) + '/brief', { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j.errors && j.errors[0]) || 'فشل'); return j; }); })
+      .then(function (j) { openDraft({ id: id, request: j.request, constraints: j.constraints }); }, function (e) { msg(e.message, 'pj-err'); });
+  }
+
   function shellPoll() {
     clearTimeout(shellTimer); shellTimer = null;
     fetch('/api/shell/status').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (s) {
@@ -129,10 +157,14 @@
   };
   pollSelfTest();
   $('#pjYes').onclick = send; $('#pjNo').onclick = cancel;
+  $('#pjDraftSave').onclick = function () { draftSubmit(false); };
+  $('#pjDraftGo').onclick = function () { draftSubmit(true); };
+  $('#pjDraftCancel').onclick = closeDraft;
+  $('#pjDraftModal').addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDraft(); });
   $('#pjNewForm').onsubmit = function (e) {
     e.preventDefault(); var v = $('#pjReq').value.trim();
     if (!v) { msg('اكتب طلب العميل الأول', 'pj-err'); $('#pjReq').focus(); return; }
-    ask({ kind: 'new', request: v });
+    openDraft({ request: v });
   };
   $('#pjDaily').onclick = function () { ask({ kind: 'daily' }); };
   $('#pjReport').onclick = function () { var m = $('#pjMonth').value; if (!/^\d{4}-\d{2}$/.test(m)) { msg('اختار الشهر', 'pj-err'); return; } ask({ kind: 'report', month: m }); };
@@ -193,6 +225,11 @@
           var go = el('button', { type: 'button', text: sk === 'queued' ? 'ابدأ المشروع' : 'حاول تاني (كمّل من اللي وقف)' });
           go.onclick = function () { if (go.disabled) return; go.disabled = true; post('/api/projects/' + encodeURIComponent(p.id) + '/start').then(loadProjects, function (e) { go.textContent = e.message; go.disabled = false; }); };
           card.appendChild(go);
+        }
+        if (sk === 'queued' || p.state === 'queued') {
+          var ed = el('button', { type: 'button', text: 'تعديل الملخص' });
+          ed.onclick = function () { editDraft(p.id); };
+          card.appendChild(ed);
         }
         if (sk === 'failed' || sk === 'stopped') {
           var si = el('button', { type: 'button', text: 'اطلب إصلاح من مسؤول التحسين' });
