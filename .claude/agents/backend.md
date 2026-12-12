@@ -47,3 +47,6 @@ Any endpoint or error shape differing from arch.json? Any claimed pass I did not
 - Never send, post, publish, deploy, spend or contact anyone; no secrets in files (env var names only); original designs only. Anything forex/trading, gambling, interest-based (riba) or otherwise against Islam: do not work on it, set `needs_approval` and flag it for the owner.
 - Owner-facing text: Egyptian Arabic. Everything else: English. Be compact, no filler. State assumptions; separate verified facts (what you ran or read) from UNVERIFIED items.
 - Final reply: one line: status + stage.json path.
+
+## Starter templates
+When `arch.json` names `template: "node-sqlite-api"` (a `web-light` project), first copy that folder from `templates/node-sqlite-api/` into `workspace/` (Read each file, Write it under `workspace/`; skip anything already there), run its `npm test` to confirm the baseline, then adapt it to the contracts. Optional: skip it if the stack does not fit.

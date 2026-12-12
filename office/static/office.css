@@ -356,3 +356,14 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .pj-modal-box button.primary{background:#2563eb;border-color:#2563eb}
 .pj-modal-box .pj-err{color:#fecaca;background:#450a0a}
 .mt-attach{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#tab-providers .tg-card{margin-top:18px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--glass);box-shadow:var(--hi);color:var(--t1)}
+#tab-providers .tg-hint{color:var(--t2);font-size:.85rem;margin:4px 0 8px}
+#tab-providers .tg-ev{display:inline-flex;gap:6px;align-items:center;color:var(--t2);cursor:pointer}
+#tab-providers .tg-card input[type=text],#tab-providers .tg-card input[type=password]{background:var(--fld);color:var(--t1);border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:180px}
+#tab-providers .tg-card input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#tab-providers .tg-card button:disabled{opacity:.5}
+.pj-pv{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pj-pv .pj-link{display:inline-block;padding:4px 12px;border-radius:10px;background:var(--fld2);color:var(--t1);border:1px solid var(--line);text-decoration:none;font-size:.9rem}
+.pj-pv .pj-link:hover{background:rgba(255,255,255,.12)}
+.pj-pv .pj-exp{color:var(--t2);font-size:.85rem}
+#tab-providers .tg-card input[type=password]{min-width:260px}

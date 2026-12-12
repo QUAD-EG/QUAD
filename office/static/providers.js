@@ -82,7 +82,9 @@
         say(agMsg, j.ok ? 'اتحفظ التوزيع ✓' : errText(j), !j.ok); if (j.ok) load();
       }).catch(function () { say(agMsg, 'تعذر الاتصال بالسيرفر', true); });
     };
-    sec.append(h1, line, krow, keyMsg, h2, list, bAg, agMsg);
+    var tgHost = el('div', 'tg-host');
+    sec.append(h1, line, krow, keyMsg, h2, list, bAg, agMsg, tgHost);
+    if (window.officeTelegramMount) window.officeTelegramMount(tgHost);
   }
   function load() {
     api('GET', '/api/providers').then(function (j) {

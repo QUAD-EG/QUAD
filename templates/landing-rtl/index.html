@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>اسم المشروع</title>
+  <meta name="description" content="وصف قصير للخدمة">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <strong class="brand">الشعار</strong>
+    <nav aria-label="القائمة الرئيسية"><a href="#services">الخدمات</a><a href="#contact">تواصل معنا</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>عنوان رئيسي واضح</h1>
+      <p>جملة قصيرة تشرح القيمة اللي بتقدمها للعميل.</p>
+      <a class="btn" href="#contact">ابدأ دلوقتي</a>
+    </section>
+    <section id="services" class="grid" aria-label="الخدمات"></section>
+    <section id="contact" class="contact">
+      <h2>تواصل معنا</h2>
+      <form id="form" novalidate>
+        <label for="name">الاسم</label><input id="name" name="name" autocomplete="name" required>
+        <label for="phone">رقم الموبايل</label><input id="phone" name="phone" type="tel" autocomplete="tel" required>
+        <button class="btn" type="submit">إرسال</button>
+        <p id="msg" role="status"></p>
+      </form>
+    </section>
+  </main>
+  <footer class="foot">جميع الحقوق محفوظة</footer>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -201,6 +201,37 @@
     });
     return box;
   }
+  /* ---------- live preview + client export (local only, buttons shown when the project has a workspace) ---------- */
+  var pvMsg = {};
+  function extra(p) {
+    var base = '/api/projects/' + encodeURIComponent(p.id), box = el('div', { 'class': 'pj-pv' }), out = el('small', { role: 'status', text: pvMsg[p.id] || '' });
+    function note(t) { pvMsg[p.id] = t; out.textContent = t; loadProjects(); }
+    var pv = el('button', { type: 'button', text: 'معاينة التطبيق' }), link = el('a', { 'class': 'pj-link', target: '_blank', rel: 'noopener noreferrer', text: 'افتح المعاينة' });
+    link.hidden = true;
+    function show(url) { var u = safeUrl(url); if (u && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(u)) { link.href = u; link.hidden = false; } }
+    function active(on, url) { pv.textContent = on ? 'إيقاف المعاينة' : 'معاينة التطبيق'; pv.setAttribute('data-on', on ? '1' : ''); if (on) show(url); else link.hidden = true; }
+    pv.onclick = function () {
+      if (pv.disabled) return; pv.disabled = true; out.textContent = '…';
+      var on = pv.getAttribute('data-on') === '1';
+      post(base + '/preview/' + (on ? 'stop' : 'start')).then(function (j) {
+        note(on ? 'المعاينة اتوقفت' : 'المعاينة شغّالة'); active(!on, j.url);
+        if (!on) { var u = safeUrl(j.url); if (u) { try { window.open(u, '_blank', 'noopener'); } catch (e) { /* link shown */ } } }
+      }, function (e) { note(e.message); }).then(function () { pv.disabled = false; });
+    };
+    fetch(base + '/preview/status', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.running && j.id === p.id) active(true, j.url); }).catch(function () {});
+    box.appendChild(pv); box.appendChild(link);
+    if (p.state === 'done' || (p.stages && p.stages.qa === 'done')) {
+      var ex = el('button', { type: 'button', text: 'تصدير للعميل' });
+      ex.onclick = function () {
+        if (ex.disabled) return; ex.disabled = true; out.textContent = '…';
+        post(base + '/export').then(function (j) { note('اتصدّر ' + j.filesCount + ' ملف في ' + j.path); }, function (e) { note(e.message); }).then(function () { ex.disabled = false; });
+      };
+      box.appendChild(ex);
+    }
+    box.appendChild(out);
+    return box;
+  }
+
   function loadProjects() {
     var box = $('#pjList');
     if (loadingProjects) return;
@@ -237,6 +268,7 @@
           si.onclick = function () { if (si.disabled) return; si.disabled = true; post('/api/self-improve', { project: p.id, stage: (p.status && p.status.stage) || p.current_stage || '' }).then(function () { si.textContent = 'مسؤول التحسين بدأ (النتيجة تحت)'; loadSelfImprove(); }, function (e) { si.textContent = e.message; si.disabled = false; }); };
           card.appendChild(si);
         }
+        if (p.hasWorkspace) card.appendChild(extra(p));
         box.appendChild(card);
       });
     }).catch(function () {
