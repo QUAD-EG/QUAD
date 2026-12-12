@@ -250,3 +250,35 @@ test('NVIDIA context/files honour the guard deny list and symlinks', () => {
   assert.deepEqual(applyFiles(txt, d, [out], { deny }), [path.join('out', 'ok.txt')]);
   assert.ok(!fs.existsSync(path.join(outside, 'hit.txt')));
 });
+
+test('validateAgents rejects haiku/sonnet under provider nvidia', () => {
+  const p = createProviders({ dataDir: tmp() });
+  const bad = p.validateAgents({ manager: { provider: 'nvidia', model: 'haiku' }, intake: { provider: 'nvidia', model: 'sonnet' } });
+  assert.equal(bad.ok, false); assert.equal(bad.errors.length, 2);
+  assert.equal(p.setAgents({ manager: { provider: 'nvidia', model: 'haiku' } }).ok, false);
+  assert.equal(p.validateAgents({ manager: { provider: 'nvidia', model: 'meta/llama-3.1-8b-instruct' }, intake: { provider: 'claude', model: 'haiku' } }).ok, true);
+});
+
+test('testNvidia skips non-chat ids, falls through a 404 candidate, returns testedModel; stops after 5 probes', async (t) => {
+  const ids = ['bigcode/starcoder2-15b', 'google/codegemma-7b', 'zzz/other-chat', 'qwen/qwen2.5-7b-instruct', 'meta/llama-3.1-8b-instruct'];
+  let failAll = false;
+  const m = await mock((req, res, rec) => {
+    if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ data: ids.map((id) => ({ id })) })); }
+    if (failAll || rec.body.model === 'meta/llama-3.1-8b-instruct') {
+      res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"not found"}');
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"choices":[{"message":{"content":"hi"}}]}');
+  });
+  t.after(() => m.srv.close());
+  const p = withMock(tmp(), m);
+  const r = await p.testNvidia({ apiKey: KEY });
+  assert.deepEqual([r.ok, r.keyValid, r.modelOk, r.testedModel], [true, true, true, 'qwen/qwen2.5-7b-instruct']);
+  const probed = m.seen.filter((x) => x.body).map((x) => x.body.model);
+  assert.deepEqual(probed, ['meta/llama-3.1-8b-instruct', 'qwen/qwen2.5-7b-instruct']);
+  assert.ok(Array.isArray(r.models) && r.models.includes('bigcode/starcoder2-15b'));
+  failAll = true; m.seen.length = 0;
+  const f = await p.testNvidia({ apiKey: KEY });
+  assert.equal(f.ok, true); assert.equal(f.modelOk, false);
+  assert.ok(m.seen.filter((x) => x.body).length <= 5);
+  assert.ok(!m.seen.some((x) => x.body && /starcoder|codegemma/.test(x.body.model)));
+});
