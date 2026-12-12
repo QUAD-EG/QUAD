@@ -228,6 +228,7 @@
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
   function onEdit(e) {
     var t = e.target;
+    if (t.type === "text" && t.closest && t.closest(".tbl")) fitSize(t);
     if (t.dataset.sec) {
       var row = data[t.dataset.sec][+t.dataset.i], f = t.dataset.f;
       row[f] = t.type === 'checkbox' ? t.checked : t.value;
