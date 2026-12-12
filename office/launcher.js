@@ -99,7 +99,7 @@ function startServer() {
   startedAt = Date.now();
   server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
     cwd: PROJECT_DIR,
-    env: Object.assign({}, process.env, { QUAD_SUPERVISED: '1', QUAD_LAUNCHER_PID: String(process.pid) }),
+    env: Object.assign({}, process.env, { NODE_USE_SYSTEM_CA: '1', QUAD_SUPERVISED: '1', QUAD_LAUNCHER_PID: String(process.pid) }),
     windowsHide: true,
     stdio: ['ignore', openLog(), openLog()],
   });
