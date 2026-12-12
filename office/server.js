@@ -943,6 +943,7 @@ function handle(req, res) {
     const noStore = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     const out = (code, body) => send(res, code, body, undefined, noStore);
     if (method === 'GET' && urlPath === '/api/providers') return out(200, Object.assign(providers.status(), { presets: NVIDIA_PRESETS }));
+    if (method === 'GET' && urlPath === '/api/providers/nvidia-models') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchNvidiaModels().then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (method === 'POST' && urlPath === '/api/providers/agents') return readBody(req, res, (d) => {
       const r = providers.setAgents(d && d.agents);
