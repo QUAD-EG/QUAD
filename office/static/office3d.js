@@ -140,6 +140,8 @@ function applyData(force) {
   const m = new Map();
   people.forEach((p, id) => { const a = view(id); m.set(id, stKey(a.status || 'idle')); p.setTitle((data.get(id) || {}).title_ar || id); world.setScreen(id, m.get(id) === 'in_progress'); });
   brain.setStatuses(m);
+  { const n = [...m.values()].filter((k) => k === 'in_progress').length, lv = $('o3Live');
+    if (lv) { lv.hidden = n === 0; lv.textContent = n > 1 ? 'بيشتغلوا بالتوازي الآن: ' + n : 'شغّال الآن: ' + n; lv.classList.toggle('par', n > 1); } }
   data.forEach((a, id) => { if (window.OfficeChat) window.OfficeChat.titles[id] = a.title_ar || id; });
   if (selected) fillPanel(selected);
 }

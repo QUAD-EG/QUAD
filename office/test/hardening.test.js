@@ -100,6 +100,7 @@ test('UI wiring: /pricing-calc.js is served; dock has providers + remote; pricin
   assert.match(js.body, /PricingCalc/);
 
   const html = fs.readFileSync(path.join(SRC, 'static', 'index.html'), 'utf-8');
+  assert.match(html, /id="dockMore"/); assert.match(html, /id="moreBtn"/);
   assert.match(html, /data-tab="providers"/); assert.match(html, /data-tab="remote"[^>]*data-ico="phone"/);
   assert.ok(html.indexOf('src="pricing-calc.js"') > 0 && html.indexOf('src="pricing-calc.js"') < html.indexOf('src="pricing.js"'), 'pricing-calc.js must load before pricing.js');
   assert.ok((html.match(/<button data-tab=/g) || []).length >= 9);

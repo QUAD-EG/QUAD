@@ -16,19 +16,26 @@
 <div id="brand"><i></i>QUAD</div>
 <nav id="dock" aria-label="النوافذ">
   <button data-tab="manager" data-ico="chat" aria-label="المدير"><span>المدير</span></button>
+  <button data-tab="projects" data-ico="folder" aria-label="المشاريع"><span>المشاريع</span></button>
+  <button data-tab="flow" data-ico="flow" aria-label="مخطط الشغل"><span>المخطط</span></button>
   <button data-tab="chat" data-ico="team" aria-label="الفريق"><span>الفريق</span></button>
   <button data-tab="meeting" data-ico="mic" aria-label="اجتماع"><span>اجتماع</span></button>
-  <button data-tab="projects" data-ico="folder" aria-label="المشاريع"><span>المشاريع</span></button>
-  <button data-tab="plans" data-ico="plan" aria-label="الخطط"><span>الخطط</span></button>
-  <button data-tab="pricing" data-ico="tag" aria-label="الأسعار"><span>الأسعار</span></button>
-  <button data-tab="org" data-ico="org" aria-label="الهيكل"><span>الهيكل</span></button>
-  <button data-tab="flow" data-ico="flow" aria-label="مخطط الشغل"><span>المخطط</span></button>
-  <button data-tab="providers" data-ico="cpu" aria-label="النماذج"><span>النماذج</span></button>
-  <button data-tab="connections" data-ico="plug" aria-label="ربط"><span>ربط</span></button>
-  <button data-tab="remote" data-ico="phone" aria-label="موبايل"><span>موبايل</span></button>
+  <i class="sep" aria-hidden="true"></i>
+  <button id="moreBtn" data-ico="grid" aria-label="المزيد" aria-expanded="false" aria-controls="dockMore"><span>المزيد</span></button>
+  <i class="sep" aria-hidden="true"></i>
   <button id="waitBtn" data-ico="bell" aria-label="في انتظارك"><span>انتظارك</span><b id="waitCount" class="cnt">…</b></button>
   <button id="authBtn" data-ico="user" aria-label="حساب Claude"><span>Claude</span><b id="authDot" class="dot"></b></button>
 </nav>
+<div id="dockMore" role="menu" aria-label="المزيد" hidden>
+  <p>الشركة</p>
+  <button data-tab="plans" data-ico="plan" role="menuitem"><span>الخطط</span></button>
+  <button data-tab="pricing" data-ico="tag" role="menuitem"><span>الأسعار</span></button>
+  <button data-tab="org" data-ico="org" role="menuitem"><span>الهيكل</span></button>
+  <p>الإعدادات</p>
+  <button data-tab="providers" data-ico="cpu" role="menuitem"><span>النماذج</span></button>
+  <button data-tab="connections" data-ico="plug" role="menuitem"><span>ربط</span></button>
+  <button data-tab="remote" data-ico="phone" role="menuitem"><span>موبايل</span></button>
+</div>
 <section id="waitPanel" class="panel" hidden role="dialog" aria-label="في انتظارك" data-title="في انتظارك">
   <button id="waitClose" hidden></button>
   <div id="waitList" aria-live="polite"></div>
@@ -84,10 +91,12 @@
       <span>هيستهلك توكنز من حسابك. تكمّل؟</span>
       <button type="button" id="pjYes" class="primary">تمام</button><button type="button" id="pjNo">إلغاء</button>
     </div>
+    <details class="pj-maint"><summary>الصيانة والتحديث</summary>
     <div class="bar"><button type="button" id="pjUpdate">تحديث المكتب من GitHub</button><a id="pjGhLink" target="_blank" rel="noopener" hidden></a><small id="pjUpdMsg" role="status"></small></div>
     <div class="bar"><label><input type="checkbox" id="pjAuto" checked> تحديث تلقائي من GitHub</label><small id="pjAutoMsg" role="status"></small></div>
     <div class="bar"><small id="pjShell" role="status">…</small> <button type="button" id="pjShellRetry" hidden>إعادة المحاولة</button></div>
     <div class="bar"><button type="button" id="pjSelfTest">فحص ذاتي</button><small id="pjSelfMsg" role="status"></small></div>
+    </details>
     <div id="ppBox" class="pp-box" aria-live="polite"></div>
     <div id="stBox" aria-live="polite"></div>
     <div id="pjMsg" aria-live="polite"></div>
@@ -95,7 +104,7 @@
     <div id="pjList" aria-live="polite"><div class="empty">جارٍ التحميل…</div></div>
   </section>
   <section id="tab-office3d" role="tabpanel" aria-label="المكتب 3D">
-    <div class="o3-bar"><button id="o3View" type="button" aria-label="منظور">⟲</button><ul id="o3Legend" class="o3-legend" aria-label="دليل الألوان"></ul></div>
+    <div class="o3-bar"><button id="o3View" type="button" aria-label="منظور">⟲</button><span id="o3Live" class="o3-live" role="status" hidden></span><ul id="o3Legend" class="o3-legend" aria-label="دليل الألوان"></ul></div>
     <div id="o3Wrap" class="o3-wrap">
       <div id="o3State" class="o3-state" role="status" aria-live="polite">جارٍ التحميل…</div>
       <aside id="o3Panel" class="o3-panel" hidden aria-label="تفاصيل الموظف">

@@ -389,3 +389,32 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .flow-box{overflow:auto;direction:ltr;background:#fff;border-radius:8px;padding:8px;max-height:70vh}
 #tab-flow pre{direction:ltr;text-align:left;font-size:11px;overflow:auto;max-height:30vh}
 .pv-card{border:1px solid #d1d5db;border-radius:8px;padding:8px;margin:6px 0}
+
+/* ---------- grouped dock + "المزيد" popover + projects maintenance fold ---------- */
+#dock{overflow:visible;padding:6px 8px;gap:2px;align-items:center}
+#dock .sep{width:1px;height:30px;background:var(--line);margin:0 4px;flex:0 0 auto}
+#dockMore{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:31;display:grid;grid-template-columns:repeat(3,76px);gap:4px;padding:10px;background:var(--glass);backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 40px #0008,var(--hi)}
+#dockMore[hidden]{display:none}
+#dockMore p{grid-column:1/-1;margin:2px 4px 0;font-size:11px;color:var(--t2)}
+#dockMore button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:12px;background:transparent;border:1px solid transparent;color:var(--t2);font-size:11px}
+#dockMore button:hover{background:rgba(255,255,255,.08);border-color:var(--line);color:var(--t1)}
+#dockMore button.on{background:rgba(255,255,255,.12);color:var(--t1)}
+#dockMore svg{width:22px;height:22px;fill:currentColor}
+.pj-maint{margin:8px 0;border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.pj-maint summary{cursor:pointer;font-size:13px;color:var(--t2)}
+.pj-maint[open] summary{margin-bottom:6px}
+@media (max-width:760px){
+  #dock{justify-content:space-around;overflow:visible}
+  #dock button{min-width:0;flex:1 1 0;padding:6px 2px 4px}
+  #dock .sep{margin:0 1px}
+  #dockMore{bottom:calc(74px + env(safe-area-inset-bottom));left:8px;right:8px;transform:none;grid-template-columns:repeat(3,1fr)}
+}
+@media (max-width:760px){#dock button span{font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#dock svg{width:20px;height:20px}}
+.o3-live{font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(59,130,246,.2);border:1px solid rgba(59,130,246,.5);color:#bfdbfe;margin-inline-end:8px}
+.o3-live.par{background:rgba(16,185,129,.2);border-color:rgba(16,185,129,.5);color:#a7f3d0}
+.pj-owner{display:flex;flex-wrap:wrap;gap:6px;color:var(--t2)}
+.pj-owner:empty{display:none}
+.pj-chip{font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--t1)}
+.pj-chip.par{background:rgba(16,185,129,.18);border-color:rgba(16,185,129,.5)}
+.pj-chip.hnd{background:rgba(59,130,246,.18);border-color:rgba(59,130,246,.5)}
+.pj-chip.esc{background:rgba(245,158,11,.2);border-color:rgba(245,158,11,.6)}
