@@ -40,6 +40,7 @@ td.num input{min-width:80px}
 .pj-strip .st-done{background:#16a34a}.pj-strip .st-run{background:#2563eb}.pj-strip .st-wait{background:#d97706}
 .pj-strip .st-fail{background:#dc2626}.pj-strip .st-skip{background:#e8ebf0;outline:1px solid #cbd0d8}
 .pj-cur{font-size:12px;color:#4b5563}
+.pj-owner{font-size:12px;color:#4b5563}
 .pj-need{color:#92400e}
 .pj-cmd{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}
 .pj-cmd small{flex-basis:100%;color:#4b5563}
