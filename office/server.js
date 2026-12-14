@@ -581,6 +581,8 @@ const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode' };
 async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
   if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
+  // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
+  if (write && role === 'finance') return { ok: false, err: 'Finance runs with the internal price floors stay on Claude Code', noHttp: true };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
   const system = 'You are a QUAD company employee. You have no tools and cannot read files; everything you need is in the message.'
     + (write ? ' To create or change files, end your answer with ONE fenced block ```quad-files containing JSON {"files":[{"path":"relative/path","content":"..."}]}; paths are relative to the working folder and only your own folders are accepted.' : '')

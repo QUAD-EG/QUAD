@@ -1,6 +1,6 @@
 'use strict';
-// Per-agent model provider (Claude Code or NVIDIA NIM) and the NVIDIA API key store. Node stdlib only.
-// The key is stored like the GitHub token (DPAPI on Windows, 0600 file elsewhere) and is never returned,
+// Per-agent model provider (Claude Code, NVIDIA NIM, OpenAI, Gemini, OpenCode), their API key stores and the fallback order. Node stdlib only.
+// Each key is stored encrypted by tokenstore.js (AES-256-GCM, never in the repo) and is never returned,
 // logged or put into an error message: status() only exposes a masked form.
 const fs = require('fs');
 const path = require('path');
