@@ -19,7 +19,7 @@ const MAX_CONN = 30;
 function cleanUrl(u) {
   let url; try { url = new URL(String(u || '').trim()); } catch { return null; }
   if (url.protocol !== 'https:' || url.username || url.password || !url.hostname.includes('.')) return null;
-  if (/^(localhost|.*\.local|.*\.internal)$/i.test(url.hostname) || /^(\d+\.){3}\d+$/.test(url.hostname) || url.hostname.includes(':')) return null; // no local/IP targets
+  if (/^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i.test(url.hostname) || /^(\d+\.){3}\d+$/.test(url.hostname) || url.hostname.includes(':')) return null; // no local/IP targets
   url.hash = '';
   return url.toString();
 }

@@ -38,7 +38,7 @@
     return card;
   }
   function addForm() {
-    var f = el('div', 'tl-card'), kind = el('select'), name = input('الاسم', 'text'), url = input('الرابط https://…', 'url', '260px'), pkg = input('حزمة npm بإصدار ثابت pkg@1.2.3', 'text', '220px'), hdr = input('اسم الـ header (اختياري، الافتراضي Authorization)', 'text'), tk = input('التوكن (بيتشفّر ومش بيظهر تاني)', 'password'), note = input('ملاحظة (اختياري)', 'text');
+    var f = el('div', 'tl-card'), kind = el('select'), name = input('الاسم', 'text'), url = input('الرابط https://…', 'text', '260px'), pkg = input('حزمة npm بإصدار ثابت pkg@1.2.3', 'text', '220px'), hdr = input('اسم الـ header (اختياري، الافتراضي Authorization)', 'text'), tk = input('التوكن (بيتشفّر ومش بيظهر تاني)', 'password'), note = input('ملاحظة (اختياري)', 'text');
     Object.keys(LBL).forEach(function (k) { var o = el('option', null, LBL[k]); o.value = k; kind.append(o); });
     kind.setAttribute('aria-label', 'النوع');
     function sync() { var k = kind.value; url.hidden = k === 'mcp-npx'; pkg.hidden = k !== 'mcp-npx'; } kind.onchange = sync; sync();
@@ -60,7 +60,7 @@
       ul.append(r);
     });
     b.append(ul);
-    var u = input('رابط SKILL.md على GitHub (https)', 'url', '320px'), bi = el('button', null, 'تنزيل وتثبيت'); bi.type = 'button';
+    var u = input('رابط SKILL.md على GitHub (https)', 'text', '320px'), bi = el('button', null, 'تنزيل وتثبيت'); bi.type = 'button';
     bi.onclick = function () { api('POST', '/api/skills/install', { url: u.value }).then(function (j) { if (!j.ok) return say(errs(j), true); u.value = ''; say('اتثبّت ✓ ' + j.name); load(); }); };
     var r1 = el('div', 'tl-row'); r1.append(u, bi); b.append(el('h4', null, 'تنزيل skill من GitHub'), r1);
     var n = input('اسم (حروف إنجليزي صغيرة)', 'text'), d = input('وصف: امتى تُستخدم؟', 'text', '280px'), body = el('textarea'), bc = el('button', 'primary', 'إنشاء skill'); bc.type = 'button';
@@ -82,7 +82,8 @@
     data.connections.forEach(function (c) { sec.append(connCard(c)); });
     if (!data.connections.length) sec.append(el('div', 'pv-note', 'مفيش ربط مضاف لسه.'));
     sec.append(addForm(), permsBox(), skillsBox());
-    msg = el('div', 'pv-msg'); msg.setAttribute('role', 'status'); sec.append(msg);
+    var prev = msg ? { t: msg.textContent, c: msg.className } : null;
+    msg = el('div', 'pv-msg'); msg.setAttribute('role', 'status'); if (prev) { msg.textContent = prev.t; msg.className = prev.c; } sec.append(msg);
   }
   function load() {
     return Promise.all([api('GET', '/api/connections'), api('GET', '/api/skills/catalog')]).then(function (r) {

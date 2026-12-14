@@ -51,7 +51,7 @@ test('mcp registry merges custom connections per role', () => {
 test('guard blocks outward custom MCP tools and forbidden topics', () => {
   const env = { QUAD_GUARD_READ: tmp(), QUAD_GUARD_WRITE: '' };
   const f = (tool, inp) => guard.check({ tool_name: tool, tool_input: inp || {}, cwd: env.QUAD_GUARD_READ }, env);
-  for (const t of ['send_message', 'post_tweet', 'publish_page', 'create_payment', 'delete_item', 'make_purchase', 'send_email']) assert.ok(f('mcp__c_abc__' + t), t);
+  for (const t of ['send_message', 'post_tweet', 'publish_page', 'create_payment', 'delete_item', 'make_purchase', 'send_email', 'sendMessage', 'publishPost', 'deleteItem']) assert.ok(f('mcp__c_abc__' + t), t);
   assert.strictEqual(f('mcp__c_abc__search_docs', { q: 'react hooks' }), null);
   assert.strictEqual(f('mcp__c_abc__api_get', { path: 'items' }), null);
   assert.ok(f('mcp__c_abc__search_docs', { q: 'forex signals' }));

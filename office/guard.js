@@ -198,7 +198,7 @@ const FORBIDDEN_TOPIC = /forex|فوركس|trading|تداول|\bcfd\b|crypto|كر
 function checkCustomMcp(tool, inp) {
   const m = /^mcp__c_[a-z0-9]+__(.+)$/.exec(tool);
   if (!m) return /^mcp__c_[a-z0-9]+$/.test(tool) ? null : undefined;
-  if (OUTWARD_TOOL.test(m[1])) return `MCP tool "${m[1]}" would send, publish, spend or delete; prepare a draft and wait for the owner's approval in the office`;
+  if (OUTWARD_TOOL.test(m[1].replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9_-]+/g, '_'))) return `MCP tool "${m[1]}" would send, publish, spend or delete; prepare a draft and wait for the owner's approval in the office`;
   let text = ''; try { text = JSON.stringify(inp); } catch { return 'bad tool input'; }
   if (FORBIDDEN_TOPIC.test(text)) return 'forbidden topic';
   return null;
