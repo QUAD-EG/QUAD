@@ -10,7 +10,7 @@
   var NAMES = { claude: 'Claude Code', openai: 'ChatGPT (OpenAI)', gemini: 'Google Gemini', opencode: 'OpenCode', nvidia: 'NVIDIA NIM' };
   var HINT = { openai: 'sk-...', gemini: 'AIza...', opencode: 'مفتاح OpenCode', nvidia: 'nvapi-...' };
   var FB_SLOTS = 3;
-  var st = { agents: {}, fallback: [], providers: {}, live: {} }, rows = {}, fbRows = [], badges = {}, keyMsgs = {}, agMsg;
+  var st = { agents: {}, fallback: [], providers: {}, live: {}, working: {} }, rows = {}, fbRows = [], badges = {}, keyMsgs = {}, agMsg;
   function el(t, c, txt) { var e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; }
   function api(method, url, body) {
     var o = { method: method, headers: { 'Content-Type': 'application/json' }, cache: 'no-store' };
@@ -19,9 +19,11 @@
   }
   function say(node, text, bad) { node.textContent = text; node.className = 'pv-msg' + (bad ? ' err' : ''); }
   function errText(j) { return (j.errors && j.errors.join(' | ')) || j.error || 'فشل'; }
-  function testText(t, pre) {
+  function testText(t, pre, p) {
+    if (p && t && t.ok && t.modelOk && t.testedModel) st.working[p] = t.testedModel;
     if (!t || !t.ok) return (pre ? pre + ' لكن ' : '') + 'الاختبار فشل: ' + ((t && t.err) || '');
-    var m = 'المفتاح سليم ✓' + (t.models ? ' (' + t.models + ' موديل متاح)' : '');
+    var m = 'المفتاح سليم ✓' + (t.models ? ' (' + (Array.isArray(t.models) ? t.models.length : t.models) + ' موديل متاح)' : '');
+    if (t.modelOk && t.testedModel) m += ' — الموديل ' + t.testedModel + ' شغال ✓';
     if (t.model && t.modelOk === false) m += ' — بس الموديل ' + t.model + ' مش شغال: ' + (t.warn || '') + '. اختار موديل تاني من القائمة.';
     return (pre ? pre + ' و' : '') + m;
   }
@@ -43,16 +45,35 @@
     ['claude'].concat(HTTP).forEach(function (p) { var o = el('option', null, NAMES[p]); o.value = p; prov.append(o); });
     custom.placeholder = 'اسم الموديل'; custom.maxLength = 80; custom.hidden = true; custom.setAttribute('aria-label', 'موديل مخصص - ' + label);
     var x = { prov: prov, preset: preset, custom: custom };
-    prov.onchange = function () { fill(x); };
+    var bT = el('button', 'pv-test', 'اختبار الموديل'); bT.type = 'button'; bT.hidden = true;
+    var tMsg = el('span', 'pv-msg'); tMsg.setAttribute('role', 'status');
+    bT.onclick = function () {
+      var v = val(x); if (!v || !v.model) return say(tMsg, 'اختار موديل', true);
+      say(tMsg, 'بيختبر…'); bT.disabled = true;
+      api('POST', '/api/providers/test', { provider: v.provider, model: v.model }).then(function (j) {
+        bT.disabled = false;
+        if (!j.ok) return say(tMsg, 'فشل: ' + (j.err || errText(j)), true);
+        if (j.modelOk) { st.working[v.provider] = v.model; say(tMsg, v.model + ' شغال ✓'); } else say(tMsg, 'مش شغال: ' + (j.warn || ''), true);
+      }).catch(function () { bT.disabled = false; say(tMsg, 'تعذر الاتصال بالسيرفر', true); });
+    };
+    x.testBtn = bT; x.testMsg = tMsg;
+    prov.onchange = function () { var v = val(x); fill(x, v && v.model); };
     preset.onchange = function () { custom.hidden = preset.value !== '__custom'; };
     return x;
   }
+  function isClaude(m) { return CLAUDE.indexOf(m) >= 0; }
+  // Rebuild the model <select> for the provider and pick a valid value (never blank; haiku/sonnet only under Claude).
   function fill(x, model) {
     var p = x.prov.value; x.preset.textContent = ''; x.custom.hidden = true; x.preset.hidden = !p;
+    if (x.testBtn) x.testBtn.hidden = !p || p === 'claude';
     if (!p) return;
-    modelsFor(p).forEach(function (m) { var o = el('option', null, m); o.value = m; x.preset.append(o); });
-    if (p !== 'claude') { var c = el('option', null, 'موديل مخصص…'); c.value = '__custom'; x.preset.append(c); }
-    if (model) { if (modelsFor(p).indexOf(model) >= 0) x.preset.value = model; else if (p !== 'claude') { x.preset.value = '__custom'; x.custom.hidden = false; x.custom.value = model; } }
+    var list = modelsFor(p);
+    list.forEach(function (m) { var o = el('option', null, m); o.value = m; x.preset.append(o); });
+    if (p === 'claude') { x.preset.value = isClaude(model) ? model : 'haiku'; return; }
+    var c = el('option', null, 'موديل مخصص…'); c.value = '__custom'; x.preset.append(c);
+    if (model && !isClaude(model) && list.indexOf(model) < 0) { x.preset.value = '__custom'; x.custom.hidden = false; x.custom.value = model; return; }
+    var pick = model && !isClaude(model) ? model : (st.working[p] && list.indexOf(st.working[p]) >= 0 ? st.working[p] : list[0]);
+    if (pick) x.preset.value = pick; else { x.preset.value = '__custom'; x.custom.hidden = false; x.custom.value = ''; }
   }
   function val(x) { var p = x.prov.value; if (!p) return null; return { provider: p, model: x.preset.value === '__custom' ? x.custom.value.trim() : x.preset.value }; }
   function setBadge(p) {
@@ -73,12 +94,12 @@
       api('POST', '/api/providers/key/' + p, { apiKey: k, test: true }).then(function (j) {
         bSave.disabled = false; kin.value = '';
         if (!j.ok) return say(msg, errText(j), true);
-        var t = j.testResult; say(msg, testText(t, 'اتحفظ'), !(t && t.ok)); load();
+        var t = j.testResult; say(msg, testText(t, 'اتحفظ', p), !(t && t.ok)); load();
       }).catch(function () { bSave.disabled = false; say(msg, 'تعذر الاتصال بالسيرفر', true); });
     };
     bTest.onclick = function () {
       say(msg, 'بيختبر…');
-      api('POST', '/api/providers/test', { provider: p }).then(function (j) { say(msg, j.ok ? testText(j, '') : 'فشل: ' + (j.err || errText(j)), !j.ok); load(); }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); });
+      api('POST', '/api/providers/test', { provider: p }).then(function (j) { say(msg, j.ok ? testText(j, '', p) : 'فشل: ' + (j.err || errText(j)), !j.ok); load(); }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); });
     };
     bDel.onclick = function () { api('DELETE', '/api/providers/key/' + p).then(function (j) { say(msg, j.ok ? 'اتحذف المفتاح' : errText(j), !j.ok); load(); }); };
     box.append(head, krow, msg);
@@ -88,29 +109,32 @@
     sec.textContent = '';
     sec.append(el('h3', null, 'ربط مزوّدي الموديلات'), el('p', 'pv-note', 'المفاتيح بتتخزن مشفّرة على جهازك بس، ومش بتظهر تاني. من غير مفتاح الموظف بيرجع تلقائي لـ Claude (Haiku).'));
     HTTP.forEach(function (p) { sec.append(card(p)); });
-    sec.append(el('h3', null, 'توزيع الموديلات على الموظفين'));
+    var topBar = el('div', 'pv-row pv-savebar');
+    agMsg = el('div', 'pv-msg'); agMsg.setAttribute('role', 'status');
+    sec.append(el('h3', null, 'توزيع الموديلات على الموظفين'), topBar);
     var list = el('div');
     ROLES.forEach(function (role) {
       var row = el('div', 'pv-row'), x = pair(false, role); rows[role] = x;
-      row.append(el('span', 'pv-agent', role), x.prov, x.preset, x.custom);
+      row.append(el('span', 'pv-agent', role), x.prov, x.preset, x.custom, x.testBtn, x.testMsg);
       if (SHELL.indexOf(role) >= 0) row.append(el('span', 'pv-note', 'تنفيذ الكود/Bash محلياً بيحتاج Claude Code (أو Paperclip)، غير كده بيرجع لـ Claude'));
       list.append(row);
     });
     sec.append(list, el('h3', null, 'ترتيب البدائل (لو المزوّد وقع أو مفيش مفتاح)'), el('p', 'pv-note', 'بتتجرّب بالترتيب، وآخر حل Claude Haiku.'));
     var fb = el('div');
-    for (var i = 0; i < FB_SLOTS; i++) { var row2 = el('div', 'pv-row'), x2 = pair(true, 'بديل ' + (i + 1)); fbRows.push(x2); row2.append(el('span', 'pv-agent', 'بديل ' + (i + 1)), x2.prov, x2.preset, x2.custom); fb.append(row2); }
-    var bAg = el('button', null, 'حفظ التوزيع والبدائل'); bAg.type = 'button';
-    agMsg = el('div', 'pv-msg'); agMsg.setAttribute('role', 'status');
-    bAg.onclick = function () {
+    for (var i = 0; i < FB_SLOTS; i++) { var row2 = el('div', 'pv-row'), x2 = pair(true, 'بديل ' + (i + 1)); fbRows.push(x2); row2.append(el('span', 'pv-agent', 'بديل ' + (i + 1)), x2.prov, x2.preset, x2.custom, x2.testBtn, x2.testMsg); fb.append(row2); }
+    function saveAgents() {
       var agents = {}, fallback = [];
       ROLES.forEach(function (role) { agents[role] = val(rows[role]); });
       fbRows.forEach(function (x) { var v = val(x); if (v) fallback.push(v); });
       api('POST', '/api/providers/agents', { agents: agents, fallback: fallback }).then(function (j) {
         say(agMsg, j.ok ? 'اتحفظ التوزيع ✓' : errText(j), !j.ok); if (j.ok) load();
       }).catch(function () { say(agMsg, 'تعذر الاتصال بالسيرفر', true); });
-    };
+    }
+    var bAgTop = el('button', 'pv-save', 'حفظ التوزيع والبدائل'), bAg = el('button', 'pv-save', 'حفظ التوزيع والبدائل');
+    bAgTop.type = 'button'; bAg.type = 'button'; bAgTop.onclick = saveAgents; bAg.onclick = saveAgents;
+    topBar.append(bAgTop, agMsg);
     var tgHost = el('div', 'tg-host');
-    sec.append(fb, bAg, agMsg, tgHost);
+    sec.append(fb, bAg, tgHost);
     if (window.officeTelegramMount) window.officeTelegramMount(tgHost);
     if (window.QuadTools) { sec.append(window.QuadTools.node()); window.QuadTools.load(); }
   }

@@ -22,7 +22,15 @@ const MAX_FALLBACK = 4;
 // Offline fallback only (EOL models removed): the live list from GET /v1/models replaces it whenever a key exists.
 const NVIDIA_PRESETS = ['deepseek-ai/deepseek-r1', 'mistralai/mistral-large-2-instruct'];
 const MODELS_TTL_MS = 10 * 60 * 1000;
-const NON_CHAT_RE = /embed|rerank|guard|safety|clip|parakeet|whisper|canary|riva|tts|asr|vlm-?encoder|nv-yolo|paddle|ocr|dall-e|moderation|imagen|veo|image|audio|realtime|transcribe/i;
+const NON_CHAT_RE = /embed|rerank|guard|safety|clip|parakeet|whisper|canary|riva|tts|asr|vlm-?encoder|nv-yolo|paddle|ocr|dall-e|moderation|imagen|veo|image|audio|realtime|transcribe|starcoder|codegemma|codellama|shieldgemma|neva|kosmos|deplot|paligemma|breeze|nemotron-.*-reward|usdcode/i;
+const PREFERRED_CHAT_PREFIXES = ['meta/llama-3.', 'nvidia/llama-3.', 'qwen/', 'deepseek-ai/', 'mistralai/', 'google/gemma-'];
+const MAX_PROBES = 5;
+const PROBE_TIMEOUT_MS = 25000;
+// Chat candidates only: preferred prefixes first, then the rest in listed order; non-chat families dropped.
+function rankChatModels(models) {
+  const rank = (m) => { const i = PREFERRED_CHAT_PREFIXES.findIndex((x) => m.startsWith(x)); return i < 0 ? PREFERRED_CHAT_PREFIXES.length : i; };
+  return (models || []).filter((m) => !NON_CHAT_RE.test(m)).map((m, i) => [m, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+}
 const CLAUDE_MODELS = ['haiku', 'sonnet'];
 const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const ROLE_RE = /^[a-z][a-z0-9-]{1,30}$/;
@@ -83,6 +91,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
       if (!VALID_PROVIDERS.includes(v.provider)) { errors.push(role + ': bad provider'); continue; }
       if (typeof v.model !== 'string' || !MODEL_RE.test(v.model)) { errors.push(role + ': bad model'); continue; }
       if (v.provider === 'claude' && !CLAUDE_MODELS.includes(v.model)) { errors.push(role + ': claude model must be haiku or sonnet'); continue; }
+      if (v.provider !== 'claude' && CLAUDE_MODELS.includes(v.model)) { errors.push(role + ': ' + v.provider + ' provider cannot use a Claude model (haiku/sonnet)'); continue; }
       clean[role] = { provider: v.provider, model: v.model };
     }
     return errors.length ? { ok: false, errors } : { ok: true, agents: clean };
@@ -108,6 +117,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
     for (const e of list) {
       if (!e || typeof e !== 'object' || !VALID_PROVIDERS.includes(e.provider) || typeof e.model !== 'string' || !MODEL_RE.test(e.model)) return { ok: false, errors: ['bad fallback entry'] };
       if (e.provider === 'claude' && !CLAUDE_MODELS.includes(e.model)) return { ok: false, errors: ['claude model must be haiku or sonnet'] };
+      if (e.provider !== 'claude' && CLAUDE_MODELS.includes(e.model)) return { ok: false, errors: [e.provider + ' provider cannot use a Claude model (haiku/sonnet)'] };
       if (clean.some((c) => c.provider === e.provider)) continue;
       clean.push({ provider: e.provider, model: e.model });
     }
@@ -283,7 +293,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
     const key = apiKey === undefined ? readKey(id) : cleanKey(apiKey);
     if (!key) return { ok: false, err: apiKey === undefined ? r.def.name + ' API key is missing' : 'مفتاح غير صالح' };
     if (model !== undefined && (typeof model !== 'string' || !MODEL_RE.test(model))) return { ok: false, err: 'Invalid model' };
-    const ping = (m) => post(key, id === 'openai' ? { model: m, messages: [{ role: 'user', content: 'ping' }], max_completion_tokens: 16, stream: false } : { model: m, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, temperature: 0, stream: false }, 20000, { target: r.target });
+    const ping = (m) => post(key, id === 'openai' ? { model: m, messages: [{ role: 'user', content: 'ping' }], max_completion_tokens: 16, stream: false } : { model: m, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, temperature: 0, stream: false }, PROBE_TIMEOUT_MS, { target: r.target });
     const list = await fetchModels(id, key);
     if (!list.ok) {
       if (list.status === 401 || list.status === 403) return { ok: false, err: list.err };
@@ -291,11 +301,20 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
       const p = await ping(model);
       return p.ok ? { ok: true, model, modelOk: true } : { ok: false, model, err: p.err };
     }
-    const m = model !== undefined ? model : (list.models.find((x) => !NON_CHAT_RE.test(x)) || null);
-    if (!m) return { ok: true, keyValid: true, models: list.models.length };
-    const p = await ping(m);
-    return p.ok ? { ok: true, keyValid: true, model: m, modelOk: true, models: list.models.length }
-      : { ok: true, keyValid: true, model: m, modelOk: false, warn: p.err, models: list.models.length };
+    if (model !== undefined) {
+      const p = await ping(model);
+      return p.ok ? { ok: true, keyValid: true, model, testedModel: model, modelOk: true, models: list.models }
+        : { ok: true, keyValid: true, model, modelOk: false, warn: p.err, models: list.models };
+    }
+    const cands = rankChatModels(list.models).slice(0, MAX_PROBES);
+    if (!cands.length) return { ok: true, keyValid: true, models: list.models };
+    let lastErr = '';
+    for (const m of cands) {
+      const p = await ping(m);
+      if (p.ok) return { ok: true, keyValid: true, model: m, testedModel: m, modelOk: true, models: list.models };
+      lastErr = m + ': ' + p.err;
+    }
+    return { ok: true, keyValid: true, model: cands[0], modelOk: false, warn: lastErr, models: list.models };
   }
   const testNvidia = (o) => testHttp('nvidia', o);
 
@@ -356,4 +375,4 @@ function applyFiles(text, cwd, allowedDirs, { allowSecretName = false, deny = []
   return written;
 }
 
-module.exports = { createProviders, HTTP_PROVIDERS, NON_CHAT_RE, VALID_PROVIDERS, NVIDIA_PRESETS, collectContext, applyFiles, maskKey };
+module.exports = { createProviders, HTTP_PROVIDERS, NON_CHAT_RE, PREFERRED_CHAT_PREFIXES, rankChatModels, VALID_PROVIDERS, NVIDIA_PRESETS, collectContext, applyFiles, maskKey };
