@@ -386,3 +386,4 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .flow-esc{color:#b45309;font-size:13px}
 .flow-box{overflow:auto;direction:ltr;background:#fff;border-radius:8px;padding:8px;max-height:70vh}
 #tab-flow pre{direction:ltr;text-align:left;font-size:11px;overflow:auto;max-height:30vh}
+.pv-card{border:1px solid #d1d5db;border-radius:8px;padding:8px;margin:6px 0}

@@ -26,7 +26,7 @@ function mock(handler) {
 const withMock = (dir, m) => createProviders({ dataDir: dir, endpoint: m.endpoint, lib: http });
 
 test('exports and https-only endpoint', () => {
-  assert.deepEqual(VALID_PROVIDERS, ['claude', 'nvidia']);
+  assert.deepEqual(VALID_PROVIDERS, ['claude', 'nvidia', 'openai', 'gemini', 'opencode']);
   assert.equal(NVIDIA_PRESETS.length, 2);
   assert.ok(!NVIDIA_PRESETS.some((m) => /llama-3\.3-70b|qwen2\.5-coder/.test(m)), 'EOL presets removed');
   assert.throws(() => createProviders({ dataDir: tmp(), endpoint: 'http://integrate.api.nvidia.com/x' }), /https/);
@@ -35,7 +35,7 @@ test('exports and https-only endpoint', () => {
 
 test('key save, mask, delete; raw key never in status', () => {
   const dir = tmp(); const p = createProviders({ dataDir: dir });
-  assert.deepEqual(p.status(), { hasNvidiaKey: false, maskedKey: '', agents: {} });
+  { const s0 = p.status(); assert.deepEqual([s0.hasNvidiaKey, s0.maskedKey, s0.agents, s0.fallback], [false, '', {}, []]); assert.deepEqual(Object.keys(s0.providers), ['nvidia', 'openai', 'gemini', 'opencode']); }
   for (const bad of ['', '   ', 'a b', 'a\nb', 'x'.repeat(301), null, 5]) assert.equal(p.setKey(bad).ok, false);
   const r = p.setKey('  ' + KEY + '  ');
   assert.equal(r.ok, true); assert.equal(r.maskedKey, 'nvapi-••••1234');
@@ -51,7 +51,7 @@ test('agent validation rejects bad role, provider and model', () => {
   const p = createProviders({ dataDir: tmp() });
   for (const bad of [
     { 'Bad Role': { provider: 'claude', model: 'haiku' } },
-    { backend: { provider: 'openai', model: 'x' } },
+    { backend: { provider: 'grok', model: 'x' } },
     { backend: { provider: 'nvidia', model: 'bad model!' } },
     { backend: { provider: 'nvidia', model: 'a'.repeat(81) } },
     { backend: { provider: 'claude', model: 'opus' } },
@@ -68,6 +68,8 @@ test('agents persist atomically and getForAgent routes', () => {
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'agent-providers.json'), 'utf8')).agents.manager, { provider: 'nvidia', model: NVIDIA_PRESETS[0] });
   const q = createProviders({ dataDir: dir });
+  assert.deepEqual(q.getForAgent('manager', 'haiku'), { provider: 'claude', model: 'haiku' }); // no key yet: Claude Haiku, never a broken route
+  assert.equal(q.setKey(KEY).ok, true);
   assert.deepEqual(q.getForAgent('manager', 'haiku'), { provider: 'nvidia', model: NVIDIA_PRESETS[0] });
   assert.deepEqual(q.getForAgent('finance', 'haiku'), { provider: 'claude', model: 'sonnet' });
   assert.deepEqual(q.getForAgent('intake', 'haiku'), { provider: 'claude', model: 'haiku' });

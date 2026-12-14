@@ -216,7 +216,7 @@ test('e2e stop mid-round: POST /stop aborts the live speaker, the queued one nev
   assert.match(msgs[1].text, /بدأت/);
 });
 
-test('e2e meeting: sequential round, regenerate replaces the whole round, nvidia speaker is routed to NVIDIA (no key => error), stopped meeting chat', async (t) => {
+test('e2e meeting: sequential round, regenerate replaces the whole round, speaker with a provider that has no key falls back to Claude Haiku, stopped meeting chat', async (t) => {
   const { port, calls } = await startServer(t);
   const mt = (await req(port, 'POST', '/api/meetings', { title: 'خطة', attendees: ['backend', 'qa', 'database'] })).json;
   const ch = 'meet-' + mt.id;
@@ -232,10 +232,10 @@ test('e2e meeting: sequential round, regenerate replaces the whole round, nvidia
   await es.waitFor((e) => e.event === 'done' && e.data.round && es.events.filter((x) => x.event === 'done' && x.data.round).length > rounds);
   msgs = (await req(port, 'GET', '/api/chat/' + ch)).json.filter((m) => m.from !== 'system');
   assert.deepEqual(msgs.map((m) => m.from), ['owner', 'backend', 'qa']);
-  // provider routing inside one round: backend (claude) speaks, then database (nvidia, no key) fails through the NVIDIA path
+  // provider routing inside one round: database is set to NVIDIA but has no key, so it falls back to Claude on the default model (Haiku), never an error
   await req(port, 'POST', '/api/chat/' + ch, { text: 'ROUTE3 كملوا' });
-  const err = await es.waitFor((e) => e.event === 'error' && e.data.role === 'database');
-  assert.match(err.data.error, /NVIDIA/);
-  assert.ok(!calls().some((x) => x.role === 'database'), 'database must not run through claude');
+  await es.waitFor((e) => e.event === 'done' && e.data.role === 'database');
+  const dbRun = calls().filter((x) => x.role === 'database').pop();
+  assert.ok(dbRun, 'database ran'); assert.equal(dbRun.model, 'haiku');
   assert.ok(!calls().some((x) => /SECRETFLOOR-9931/.test(x.prompt)));
 });
