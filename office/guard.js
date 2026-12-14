@@ -190,8 +190,22 @@ function checkSelfImproveBash(cmd) {
 const SI_HARD = (full) => /(^|[\\/])\.git([\\/]|$)/i.test(full) || /[\\/]office[\\/]data([\\/]|$)/i.test(full) || /(^|[\\/])[^\\/]*[. ](?=[\\/]|$)/.test(full) || /[\\/]company([\\/]|$)/.test(full) && SECRET_NAME.test(full);
 
 // returns null when allowed, else a reason string
+// Owner-added MCP connections (server names c_<id>): a tool that sends, publishes, spends, deletes or changes accounts is refused
+// for every employee. Outward actions are drafts; only the owner approves them with the office buttons. Forbidden topics
+// (trading/forex/gambling/...) are refused in any tool input.
+const OUTWARD_TOOL = /(^|[_-])(send|post|publish|tweet|reply|email|sms|whatsapp|dm|broadcast|notify|share|invite|upload|submit|pay|payment|charge|refund|purchase|buy|checkout|transfer|withdraw|donate|spend|subscribe|invoice|delete|remove|drop|destroy|revoke|cancel|deploy|merge|push|create[_-]?(account|user|ad|campaign|order|payment))([_-]|$)/i;
+const FORBIDDEN_TOPIC = /forex|فوركس|trading|تداول|\bcfd\b|crypto|كريبتو|casino|كازينو|قمار|مراهن|betting|lottery|يانصيب|\briba\b|ربا|خمر|alcohol|pork|لحم خنزير|adult|إباحي/i;
+function checkCustomMcp(tool, inp) {
+  const m = /^mcp__c_[a-z0-9]+__(.+)$/.exec(tool);
+  if (!m) return /^mcp__c_[a-z0-9]+$/.test(tool) ? null : undefined;
+  if (OUTWARD_TOOL.test(m[1].replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9_-]+/g, '_'))) return `MCP tool "${m[1]}" would send, publish, spend or delete; prepare a draft and wait for the owner's approval in the office`;
+  let text = ''; try { text = JSON.stringify(inp); } catch { return 'bad tool input'; }
+  if (FORBIDDEN_TOPIC.test(text)) return 'forbidden topic';
+  return null;
+}
 function check(call, env = process.env) {
   const tool = call && call.tool_name; const inp = (call && call.tool_input) || {};
+  if (typeof tool === 'string' && tool.startsWith('mcp__c_')) { const r = checkCustomMcp(tool, inp); if (r !== undefined) return r; }
   const cwd = (call && call.cwd) || process.cwd();
   if (tool === 'Bash') return checkBash(inp.command, env);
   const reads = split(env.QUAD_GUARD_READ).map(real), writes = split(env.QUAD_GUARD_WRITE).map(real), deny = split(env.QUAD_GUARD_DENY).map(real);

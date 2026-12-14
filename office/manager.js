@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const WEB_TOOLS = 'Read,Glob,Grep,WebSearch,WebFetch';
-const ACTION_TYPES = ['create_project', 'draft_project', 'attach_meeting', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'remove_skill', 'self_improve'];
+const ACTION_TYPES = ['create_project', 'draft_project', 'attach_meeting', 'start_project', 'create_meeting', 'assign_task', 'set_task_status', 'post_team', 'end_meeting', 'add_constraints', 'install_skill', 'create_skill', 'remove_skill', 'self_improve'];
 const TASK_STATUS = ['open', 'doing', 'done'];
 // Same screening as the pipeline: forbidden work is refused before any project folder is created.
 const FORBIDDEN_RE = /forex|فوركس|trading|تداول|\bcfd\b|crypto|كريبتو|casino|كازينو|قمار|مراهن|betting|lottery|يانصيب|\briba\b|ربا|خمر|alcohol|pork|لحم خنزير|adult|إباحي/i;
@@ -402,6 +402,7 @@ function createManager(deps) {
       'Refuse and say why any forbidden work (trading or forex, gambling, riba, alcohol, pork, adult content, anything against Islam).',
       DISCOVERY,
       'create_project starts the full company pipeline by itself (intake, quote, plan, design, code, review, QA, devops, drafts). It stops only at owner gates (quote, prototype, launch, invoice, review problems) that Amr answers himself with the approve/edit/reject buttons shown under this chat (or in "في انتظارك"), or by simply writing "موافق" / "ارفض" / "عدل: ..." in plain words. You can never approve, reject or edit a gate yourself: tell him to press the buttons when something waits. Never tell him to type commands or slash commands.',
+      persona ? '' : 'create_skill: when Amr asks for a new reusable know-how, write it yourself: name (slug), description (one line, when to use), body (markdown, no frontmatter, no commands that download or run remote code). Logged, never overwrites.',
       persona ? '' : 'install_skill: only when Amr asks for a capability that a public skill gives, after you found its SKILL.md on GitHub (https raw/blob link ending in SKILL.md). The server checks and logs it; never invent URLs.',
       'You do not write files yourself. The server runs the internal actions you list. Only include the block when he asked for internal work. End your reply with ONE block exactly like this:',
       '```actions',
@@ -409,6 +410,7 @@ function createManager(deps) {
       ' {"type":"create_project","title":"...","request":"full brief"},',
       ' {"type":"attach_meeting","project":"P-001","meeting":"<closed meeting id>","replan":false},',
       ' {"type":"start_project","id":"P-001"},',
+      persona ? '' : ' {"type":"create_skill","name":"slug","description":"when to use it","body":"markdown steps"},',
       persona ? '' : ' {"type":"install_skill","url":"https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>/SKILL.md","name":"optional-slug"},',
       persona ? '' : ' {"type":"remove_skill","name":"slug"},',
       ' {"type":"create_meeting","title":"...","attendees":["backend","qa"]},',
@@ -427,7 +429,7 @@ function createManager(deps) {
 
   async function execAction(a, ch) {
     if (!a || typeof a !== 'object' || !ACTION_TYPES.includes(a.type)) return '✖ أمر مش معروف';
-    if ((a.type === 'install_skill' || a.type === 'remove_skill') && ch && ch !== 'manager') return '✖ الـ skills بتتدار من شات المدير بس';
+    if ((a.type === 'install_skill' || a.type === 'create_skill' || a.type === 'remove_skill') && ch && ch !== 'manager') return '✖ الـ skills بتتدار من شات المدير بس';
     try {
       if (a.type === 'create_project') {
         const r = createProject(a.request, a.title, a.meeting);
@@ -459,6 +461,14 @@ function createManager(deps) {
         if (!k) return '✖ تثبيت الـ skills مش متاح';
         const r = await k.install(a.url, a.name);
         const line = r.ok ? `✔ اتثبّت skill "${r.name}" (${r.bytes} بايت، ${r.sha256}) من ${String(a.url).slice(0, 200)}` : `✖ الـ skill ما اتثبّتش: ${r.err}`;
+        say(line);
+        return line;
+      }
+      if (a.type === 'create_skill') {
+        const k = skills();
+        if (!k) return '✖ الـ skills مش متاحة';
+        const r = k.create({ name: a.name, description: a.description, body: a.body, by: 'manager' });
+        const line = r.ok ? `✔ اتعمل skill "${r.name}" (${r.bytes} بايت)` : `✖ الـ skill ما اتعملتش: ${r.err}`;
         say(line);
         return line;
       }

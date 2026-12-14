@@ -1,6 +1,6 @@
 'use strict';
 // Safe skill installer for the manager. One whitelisted action: download a single SKILL.md from GitHub
-// (https only, no other hosts, redirects only between allowed hosts) into <company>/.claude/skills/<name>/.
+// (https only, no other hosts, redirects only between allowed hosts) into <company>/skills/<name>/ (where every employee can read it).
 // Never overwrites, never installs scripts or extra files, refuses forbidden topics and risky content,
 // and logs every attempt to office/data/skill-installs.jsonl (the manager posts it to the team chat).
 const fs = require('fs');
@@ -64,7 +64,7 @@ function parseFrontmatter(text) {
 }
 
 function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
-  const skillsDir = () => path.join(ROOT, '.claude', 'skills');
+  const skillsDir = () => path.join(ROOT, 'skills');
   const logFile = () => path.join(DATA, 'skill-installs.jsonl');
   function record(e) {
     try { fs.mkdirSync(DATA, { recursive: true }); fs.appendFileSync(logFile(), JSON.stringify(Object.assign({ at: iso() }, e)) + '\n'); } catch { /* best effort */ }
@@ -106,6 +106,42 @@ function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
     return { ok: true, name, bytes: Buffer.byteLength(text), sha256: sha };
   }
 
+  // A skill written by the manager/owner from the UI: frontmatter is generated here (name + description only), so it can never
+  // carry tool permissions. Same screens as install (forbidden topics, risky content), size cap, never overwrites.
+  function create({ name, description, body, by = 'owner' } = {}) {
+    const n = String(name || '').trim().toLowerCase();
+    const desc = String(description || '').replace(/\s+/g, ' ').trim();
+    const text = String(body || '').replace(/\r\n/g, '\n').trim();
+    const bad = (why) => { record({ name: n.slice(0, 64), status: 'refused', reason: why, by }); return { ok: false, err: why }; };
+    if (!NAME_RE.test(n)) return bad('اسم الـ skill: حروف إنجليزي صغيرة وأرقام وشرطات (2-64)');
+    if (desc.length < 10 || desc.length > 300) return bad('الوصف لازم يكون بين 10 و300 حرف');
+    if (text.length < 20 || Buffer.byteLength(text) > 20000) return bad('محتوى الـ skill لازم يكون بين 20 حرف و20 ألف بايت');
+    if (text.includes('\u0000')) return bad('المحتوى مش نصي');
+    if (installed().length >= MAX_INSTALLS) return bad('وصلنا الحد الأقصى للـ skills');
+    const all = `${desc}\n${text}`;
+    if (forbidden.test(n + ' ' + all)) return bad('المحتوى فيه موضوع ممنوع عندنا');
+    if (RISKY_RE.test(all)) return bad('المحتوى فيه أوامر خطرة أو محاولة تجاوز التعليمات');
+    if (/^---\s*$/m.test(text.split('\n')[0])) return bad('اكتب المحتوى بدون frontmatter، بيتضاف تلقائي');
+    const dest = path.join(skillsDir(), n);
+    if (fs.existsSync(dest)) return bad(`في skill بنفس الاسم (${n}) وماببدّلش حاجة موجودة`);
+    const file = `---\nname: ${n}\ndescription: ${desc}\n---\n\n${text}\n`;
+    fs.mkdirSync(dest, { recursive: true });
+    fs.writeFileSync(path.join(dest, 'SKILL.md'), file, { flag: 'wx' });
+    const sha = crypto.createHash('sha256').update(file).digest('hex').slice(0, 16);
+    record({ name: n, status: 'installed', source: 'created', by, bytes: Buffer.byteLength(file), sha256: sha });
+    return { ok: true, name: n, bytes: Buffer.byteLength(file), sha256: sha };
+  }
+
+  // Every skill folder with its description and where it came from (built-in = shipped with QUAD, removable = added from the office).
+  function catalog() {
+    const added = new Set(installed());
+    let dirs = []; try { dirs = fs.readdirSync(skillsDir(), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* none */ }
+    return dirs.map((n) => {
+      let fm = null; try { fm = parseFrontmatter(fs.readFileSync(path.join(skillsDir(), n, 'SKILL.md'), 'utf8')); } catch { /* no SKILL.md */ }
+      return { name: n, description: ((fm && fm.description) || '').slice(0, 300), source: added.has(n) ? 'office' : 'built-in', removable: added.has(n) };
+    });
+  }
+
   // Only skills this installer added can be removed.
   function remove(name) {
     const n = String(name || '').trim().toLowerCase();
@@ -115,6 +151,6 @@ function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
     return { ok: true, name: n };
   }
 
-  return { install, remove, list, normalizeUrl };
+  return { install, remove, create, catalog, list, normalizeUrl };
 }
 module.exports = { createSkills, normalizeUrl, parseFrontmatter, RISKY_RE };

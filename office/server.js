@@ -554,7 +554,7 @@ const MODELS = ['haiku', 'sonnet']; // opus is never selected from here
 function guardSettings() {
   const base = JSON.parse(fs.readFileSync(path.join(__dirname, 'chat-settings.json'), 'utf-8'));
   const fwd = (p) => p.replace(/\\/g, '/');
-  base.hooks = { PreToolUse: [{ matcher: 'Read|Write|Edit|MultiEdit|Glob|Grep|Bash', hooks: [{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(path.join(__dirname, 'guard.js'))}"` }] }] };
+  base.hooks = { PreToolUse: [{ matcher: 'Read|Write|Edit|MultiEdit|Glob|Grep|Bash|mcp__c_.*', hooks: [{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(path.join(__dirname, 'guard.js'))}"` }] }] };
   const f = path.join(DATA, 'agent-settings.json'); const txt = JSON.stringify(base, null, 2);
   fs.mkdirSync(DATA, { recursive: true });
   try { if (fs.readFileSync(f, 'utf-8') === txt) return f; } catch { /* write below */ }
@@ -573,7 +573,8 @@ const deliver = require('./deliver.js');
 process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { preview.stop(); } catch { /* best effort */ } process.exit(0); });
 const SHOT_RE = /^[\w][\w.-]{0,100}\.png$/i;
-const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA });
+const connections = require('./connections.js').createConnections({ dataDir: DATA });
+const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA, custom: connections });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
@@ -923,6 +924,22 @@ function handle(req, res) {
     return send(res, 404, { errors: ['not found'] });
   }
 
+  if (urlPath === '/api/connections' || urlPath.startsWith('/api/connections/') || urlPath === '/api/skills/catalog' || urlPath === '/api/skills/create' || urlPath === '/api/skills/install' || /^\/api\/skills\/[a-z0-9-]+$/.test(urlPath)) {
+    const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
+    const fail = (r) => out(400, { ok: false, errors: r.errors || [r.err || 'فشل'] });
+    const note = (t) => { try { chatAppend('team', 'system', t); } catch { /* best effort */ } };
+    if (method === 'GET' && urlPath === '/api/connections') return out(200, { connections: connections.list(), permissions: connections.permissions(), roles: require('./connections.js').ROLES, builtin: mcpReg.toggles(), guardrails: ['أي أداة بتبعت أو تنشر أو تدفع أو تمسح بتتمنع (مسودة بس لحد موافقتك)', 'الـ API للقراءة فقط (GET)', 'الموضوعات الممنوعة بتتمنع'] });
+    if (method === 'GET' && urlPath === '/api/skills/catalog') return out(200, { skills: skills.catalog() });
+    if (isRemoteReq) return out(403, { errors: ['local only'] });
+    if (method === 'POST' && urlPath === '/api/connections') return readBody(req, res, (d) => { const r = connections.add(isObj(d) ? d : {}); if (!r.ok) return fail(r); note(`ربط جديد: ${r.connection.name} (${r.connection.kind})`); return out(200, r); });
+    { const m = /^\/api\/connections\/([a-z][a-z0-9]{1,23})$/.exec(urlPath);
+      if (m && method === 'PUT') return readBody(req, res, (d) => { const r = connections.update(m[1], isObj(d) ? d : {}); return r.ok ? out(200, r) : fail(r); });
+      if (m && method === 'DELETE') { const r = connections.remove(m[1]); return r.ok ? out(200, r) : fail(r); } }
+    if (method === 'POST' && urlPath === '/api/skills/create') return readBody(req, res, (d) => { const b = isObj(d) ? d : {}; const r = skills.create({ name: b.name, description: b.description, body: b.body, by: 'owner' }); if (!r.ok) return fail(r); note(`اتعمل skill جديد "${r.name}"`); return out(200, r); });
+    if (method === 'POST' && urlPath === '/api/skills/install') return readBody(req, res, (d) => { const b = isObj(d) ? d : {}; skills.install(b.url, b.name).then((r) => { if (!r.ok) return fail(r); note(`اتثبّت skill "${r.name}" من GitHub`); return out(200, r); }, () => out(500, { ok: false, errors: ['فشل التثبيت'] })); });
+    { const m = /^\/api\/skills\/([a-z0-9-]+)$/.exec(urlPath); if (m && method === 'DELETE') { const r = skills.remove(m[1]); return r.ok ? out(200, r) : fail(r); } }
+    return out(404, { errors: ['not found'] });
+  }
   if (urlPath === '/api/tools/status' || urlPath === '/api/tools/config' || urlPath === '/api/tools/figma-token') {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
     if (method === 'GET' && urlPath === '/api/tools/status') return mcpReg.status().then((v) => out(200, v), () => out(500, { errors: ['status failed'] }));
