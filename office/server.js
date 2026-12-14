@@ -305,7 +305,7 @@ function projects() {
     let title = null;
     try { title = [...readText(path.join(d, 'input', 'request.txt'))].slice(0, 80).join('') || null; } catch { /* ignore */ }
     const pa = isObj(s.pending_approval) ? pendingInfo(n, d, s.pending_approval) : null;
-    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, hasWorkspace: preview.hasWorkspace(n), stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
+    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, owner_agent: typeof s.owner_agent === 'string' ? s.owner_agent : null, parallel: pipeline.isRunning(n) && Array.isArray(s.parallel) ? s.parallel.filter((x) => typeof x === 'string').slice(0, 8) : [], handoffs: Array.isArray(s.handoffs) ? s.handoffs.slice(0, 30).map((h) => ({ from: String(h && h.from || ''), to: String(h && h.to || '') })) : [], title, hasWorkspace: preview.hasWorkspace(n), stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
   });
 }
 
