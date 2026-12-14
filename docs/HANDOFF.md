@@ -141,3 +141,7 @@ Done: `COMPANY.md`, `.paperclip.yaml`, `AGENTS.md` (PR 59), `office/paperclip-br
 - One responsible owner agent per project: `status.json.owner_agent` (default `orchestrator`, any valid agent id kept). It announces parallel waves, gates, fix loops, failures and done in its own chat. No extra model calls.
 - Direct handoff: employees read `handoff/*-to-<me>.md` and write `handoff/<me>-to-<colleague>.md` in the project folder (all employees except finance, which sees secret floors). The office lists them in `status.json.handoffs`.
 - UI: Projects card shows owner, the departments running in parallel and the handoff count (`/api/projects` fields `owner_agent`, `parallel`, `handoffs`). Tests: `office/test/parallel.test.js`.
+
+## Project board + model hub (2026-12-14)
+- PR 84: `office/board.js` (speech-act handoff header act/hops/needs_human, hop-cap/refuse escalation to the owner agent, `board.md` written only by the office, per-employee `memory.md`), Flow tab (`/api/flow`, offline SVG `static/flow.js`), `docs/MANAGEMENT-FLOW.md`. Reference munder-difflin is MIT; nothing reused.
+- Model hub: `office/providers.js` HTTP providers nvidia/openai/gemini/opencode (own key file each, token store), `fallback` order in `agent-providers.json`, a provider without a key routes to the next fallback then Claude Haiku (changed from "error"). `docs/MODEL-HUB.md`.

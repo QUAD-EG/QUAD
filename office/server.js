@@ -577,36 +577,54 @@ const connections = require('./connections.js').createConnections({ dataDir: DAT
 const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA, custom: connections });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
-async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
-  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter' };
+// Text-only providers (NVIDIA, OpenAI, Gemini, OpenCode): no tools, files come back as a fenced quad-files block applied through the same guard.
+const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode' };
+async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
+  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
+  // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
+  if (write && role === 'finance') return { ok: false, err: 'Finance runs with the internal price floors stay on Claude Code', noHttp: true };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
   const system = 'You are a QUAD company employee. You have no tools and cannot read files; everything you need is in the message.'
     + (write ? ' To create or change files, end your answer with ONE fenced block ```quad-files containing JSON {"files":[{"path":"relative/path","content":"..."}]}; paths are relative to the working folder and only your own folders are accepted.' : '')
     + ' Reply in the language the task asks for.';
-  const r = await providers.callNvidia({ model, system, prompt: prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : ''), timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
+  const r = await providers.callHttp(provider, { model, system, prompt: prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : ''), timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
   if (r.stopped) return r.text ? { ok: true, text: r.text, stopped: true } : { ok: false, err: 'stopped', stopped: true };
-  if (!r.ok) return { ok: false, err: 'NVIDIA: ' + r.err };
+  if (!r.ok) return { ok: false, err: (HTTP_LABEL[provider] || provider) + ': ' + r.err };
   if (write && guard) applyFiles(r.text, cwd, guard.write || [], { allowSecretName: false, deny: guard.deny || [] });
   return { ok: true, text: r.text, tokens: r.tokens };
 }
+// The employee's chosen provider, then the fallback order set in the Models tab, then Claude on the default model (Haiku). Returns the result, or { fallback: model } to run Claude.
+async function runHttpChain(prompt, first, o) {
+  const failed = []; let rt = first;
+  for (let i = 0; i < 6 && rt && rt.provider !== 'claude'; i++) {
+    const r = await runHttp(rt.provider, prompt, Object.assign({}, o, { model: rt.model }));
+    if (r.ok || r.stopped) return r;
+    failed.push(rt.provider);
+    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel)[0];
+  }
+  return { fallback: rt && rt.provider === 'claude' ? rt.model : o.defaultModel };
+}
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false } = {}) {
+function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
   // a deny rule and a default guard that keeps it inside cwd (+ skills) for writes.
   if (!guard && !secret) guard = { read: [cwd, path.join(ROOT, 'company'), path.join(ROOT, 'skills'), path.join(DATA, 'uploads')], write: write ? [cwd] : [], deny: [PRICING_INTERNAL] };
   if (guard && !secret) guard.deny = Array.from(new Set((guard.deny || []).concat([PRICING_INTERNAL])));
-  if (role && !selfImprove) {
+  if (role && !selfImprove && !routed) {
     const rt = providers.getForAgent(role, model);
-    if (rt.provider === 'nvidia') return runNvidia(prompt, { role, model: rt.model, cwd, write, guard, timeoutMs, json, onDelta, signal });
+    if (rt.provider !== 'claude') {
+      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, defaultModel: model })
+        .then((r) => (r.fallback ? runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true }) : r));
+    }
     model = rt.model;
   }
   return new Promise((resolve) => {
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
@@ -961,10 +979,12 @@ function handle(req, res) {
     const out = (code, body) => send(res, code, body, undefined, noStore);
     if (method === 'GET' && urlPath === '/api/providers') return out(200, Object.assign(providers.status(), { presets: NVIDIA_PRESETS }));
     if (method === 'GET' && urlPath === '/api/providers/nvidia-models') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchNvidiaModels().then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); }
+    { const mm = /^\/api\/providers\/models\/([a-z]{3,12})$/.exec(urlPath);
+      if (mm && method === 'GET') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchModels(mm[1]).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); } }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (method === 'POST' && urlPath === '/api/providers/agents') return readBody(req, res, (d) => {
-      const r = providers.setAgents(d && d.agents);
-      return r.ok ? out(200, { ok: true, agents: r.agents }) : out(400, { ok: false, errors: r.errors });
+      const r = providers.setAgents(d && d.agents, d && d.fallback);
+      return r.ok ? out(200, { ok: true, agents: r.agents, fallback: r.fallback }) : out(400, { ok: false, errors: r.errors });
     });
     if (method === 'POST' && urlPath === '/api/providers/nvidia-key') return readBody(req, res, async (d) => {
       const r = providers.setKey(d && d.apiKey);
@@ -974,7 +994,16 @@ function handle(req, res) {
       return out(200, body);
     });
     if (method === 'DELETE' && urlPath === '/api/providers/nvidia-key') { const r = providers.deleteKey(); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }
-    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testNvidia({ model: d && d.model })));
+    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testHttp(d && typeof d.provider === 'string' ? d.provider : 'nvidia', { model: d && d.model })));
+    { const km = /^\/api\/providers\/key\/([a-z]{3,12})$/.exec(urlPath);
+      if (km && method === 'POST') return readBody(req, res, async (d) => {
+        const r = providers.setProviderKey(km[1], d && d.apiKey);
+        if (!r.ok) return out(400, { ok: false, errors: [r.error] });
+        const body = { ok: true, maskedKey: r.maskedKey };
+        if (d && d.test === true) body.testResult = await providers.testHttp(km[1], { model: d.model });
+        return out(200, body);
+      });
+      if (km && method === 'DELETE') { const r = providers.deleteProviderKey(km[1]); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); } }
     return out(404, { errors: ['not found'] });
   }
   if (urlPath.startsWith('/api/telegram')) {
