@@ -320,15 +320,16 @@ function createPipeline(d) {
       const s = readStatus(id);
       if (!s) return;
       ensureRows(s);
+      const gates = new Map(); // stage name -> { reason, summary, kind }
       s.owner_agent = ownerOf(s); s.parallel = [];
       if (s.state === 'waiting_approval' && s.pending_approval) return;
-      for (const r of s.stages) if (r.status === 'needs_approval') r.status = 'pending'; // stale mark without a pending gate (cut mid-run)
-      const settled = (n) => ['done', 'skipped'].includes(row(s, n).status) && !gates.has(n);
-      const gates = new Map(); // stage name -> { reason, summary, kind }
+      // needs_approval rows without an open gate (office closed mid-wave, or a sibling failed): they stay gated, the rest continues, the gate is raised again at the end
+      for (const r of s.stages) if (r.status === 'needs_approval') gates.set(r.name, {});
+      const settled = (n) => ['done', 'skipped'].includes(row(s, n).status);
       const inflight = new Map();
       let failed = null; let firstNote = note || null;
-      // The row is NOT persisted as needs_approval here (a restart mid-wave would leave a running project nobody can approve); gate() does it once everything stopped.
-      const markGate = (st, reason, summary, kind) => { const r0 = row(s, st.name); gates.set(st.name, { reason, summary, kind: kind || null, prev: r0.status === 'needs_approval' ? 'pending' : r0.status }); r0.status = 'done'; };
+      // The row is persisted as needs_approval at once (so a restart or a failing sibling can never skip the owner); siblings keep running and gate() opens the button once nothing runs.
+      const markGate = (st, reason, summary, kind) => { row(s, st.name).status = 'needs_approval'; gates.set(st.name, { reason, summary, kind: kind || null }); save(id, s); };
       const fail = (st, sj) => { if (!failed) failed = { st, sj }; };
       const track = (name, on) => { s.parallel = on ? s.parallel.concat(name) : s.parallel.filter((x) => x !== name); save(id, s); };
       const runOne = async (st, nt) => {
@@ -397,14 +398,13 @@ function createPipeline(d) {
       }
       s.parallel = [];
       if (failed) {
-        for (const [n, g] of gates) row(s, n).status = g.prev === 'done' ? 'done' : 'pending'; // a stage that finished keeps its result when a sibling failed
         s.state = 'failed'; save(id, s);
         tell(id, `${failed.st.name} فشل بعد محاولات الإصلاح، المشروع وقف. ${one(failed.sj.summary_ar)}`);
         ownerSay(id, s, `المشروع وقف: ${failed.st.name} فشل. ${one(failed.sj.summary_ar)}`);
         notify({ event: 'fail', projectId: id, title: projTitle(id), stage: failed.st.name, agent: failed.st.agent, reason: one(failed.sj.summary_ar) });
         return;
       }
-      const waiting = STAGES.filter((st) => gates.has(st.name));
+      const waiting = STAGES.filter((st) => row(s, st.name).status === 'needs_approval');
       if (waiting.length) {
         const g = gates.get(waiting[0].name) || {};
         gate(id, s, waiting.map((x) => x.name), g.reason || `مراجعتك مطلوبة قبل ما نكمّل (${waiting.map((x) => x.name).join(' + ')})`, g.summary);

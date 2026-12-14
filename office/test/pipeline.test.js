@@ -227,7 +227,7 @@ test('parallel pair: one side failing stops the project; the other side keeps it
   assert.strictEqual(t.st().state, 'failed');
   const row = (n) => t.st().stages.find((r) => r.name === n);
   assert.strictEqual(row('architecture').status, 'failed');
-  assert.strictEqual(row('uiux').status, 'done'); // ran in parallel and finished
+  assert.strictEqual(row('uiux').status, 'needs_approval'); // finished in parallel; its owner gate is kept for the retry
   assert.strictEqual(t.calls.filter((c) => c.key === 'architecture').length, 3); // try + 2 repaired retries
   assert.strictEqual(t.calls.filter((c) => c.key === 'repair').length, 2);
   assert.strictEqual(t.calls.filter((c) => c.key === 'uiux').length, 1);

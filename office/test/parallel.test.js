@@ -80,15 +80,11 @@ test('handoff notes: employees get the path in the prompt, the office lists them
   for (const a of Object.keys(WRITE_DIRS)) assert.strictEqual(WRITE_DIRS[a].includes(HANDOFF_DIR), a !== 'finance', a);
 });
 
-test('a gate row is never persisted while siblings still run (restart-safe), and a stale mark without a gate is reset', async () => {
-  const t = setup(); t.pl.start('P-001');
-  const seen = [];
-  const poll = setInterval(() => { try { const s = t.st(); if (s.state === 'running' && s.stages.some((r) => r.status === 'needs_approval')) seen.push(1); } catch { /* mid-write */ } }, 2);
-  await t.idle();
-  for (let k = 0; k < 8 && t.st().state === 'waiting_approval'; k++) { t.pl.approve('P-001', 'approve', '', 't'); await t.idle(); }
-  clearInterval(poll);
-  assert.strictEqual(seen.length, 0);
-  const t2 = setup({ status: { state: 'running', stages: STAGES.map((s) => ({ name: s.name, status: s.name === 'intake' ? 'needs_approval' : 'pending' })) } });
-  t2.pl.start('P-001'); await t2.idle();
-  assert.ok(t2.events.includes('start:intake'));
+test('a gated stage stays gated across a restart mid-wave and after a failing sibling (owner approval is never skipped)', async () => {
+  const t = setup({ status: { state: 'running', stages: STAGES.map((s) => ({ name: s.name, status: STAGES.indexOf(s) < STAGES.findIndex((x) => x.name === 'uiux') ? 'done' : s.name === 'uiux' ? 'needs_approval' : s.name === 'architecture' ? 'running' : 'pending' })) } });
+  t.pl.start('P-001'); await t.idle();
+  assert.ok(t.events.includes('start:architecture') && !t.events.includes('start:uiux'));
+  assert.ok(!t.events.includes('start:database') && !t.events.includes('start:frontend')); // developers wait for the prototype approval
+  assert.strictEqual(t.st().state, 'waiting_approval');
+  assert.strictEqual(t.st().pending_approval.stage, 'uiux');
 });
