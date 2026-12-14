@@ -11,9 +11,10 @@
     plug: 'M9 2h2v5h2V2h2v5h1v4a4 4 0 01-3 3.9V22h-2v-7.1A4 4 0 018 11V7h1z',
     cpu: 'M8 8h8v8H8zM9 2h2v4H9zm4 0h2v4h-2zM9 18h2v4H9zm4 0h2v4h-2zM2 9h4v2H2zm0 4h4v2H2zM18 9h4v2h-4zm0 4h4v2h-4z',
     user: 'M12 4a4 4 0 110 8 4 4 0 010-8zm-8 16c0-4 4-6 8-6s8 2 8 6z',
+    grid: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
     phone: 'M8 2h8a2 2 0 012 2v16a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2zm0 3v12h8V5zm4 14.200a1 1 0 100 2 1 1 0 000-2z'
   };
-  document.querySelectorAll('#dock [data-ico]').forEach(function (b) {
+  document.querySelectorAll('#dock [data-ico], #dockMore [data-ico]').forEach(function (b) {
     b.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICO[b.dataset.ico] + '"/></svg>');
   });
 
@@ -26,6 +27,15 @@
   var wide = { pricing: 1, projects: 1, plans: 1, org: 1, flow: 1, meeting: 1, providers: 1 };
   var z = 10, wins = {}, n = 0;
 
+  // "المزيد" popover: secondary tabs, closes on outside click / Escape / choosing one
+  var more = $('#dockMore'), moreBtn = $('#moreBtn');
+  function moreSync() { var any = !!document.querySelector('#dockMore [data-tab].on'); moreBtn.classList.toggle('on', any); }
+  function moreOpen(on) { more.hidden = !on; moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+  moreBtn.addEventListener('click', function (e) { e.stopPropagation(); moreOpen(more.hidden); });
+  more.addEventListener('click', function (e) { if (e.target.closest('[data-tab]')) moreOpen(false); });
+  document.addEventListener('click', function (e) { if (!more.hidden && !e.target.closest('#dockMore')) moreOpen(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !more.hidden) { moreOpen(false); e.stopPropagation(); } }, true);
+
   function clamp(w) {
     var vw = innerWidth, vh = innerHeight;
     var width = Math.min(w.offsetWidth, vw - 8), height = Math.min(w.offsetHeight, vh - 8);
@@ -35,6 +45,13 @@
   }
   function front(w) { w.style.zIndex = ++z; document.querySelectorAll('.win').forEach(function (x) { x.classList.toggle('top', x === w); }); }
 
+  // a window with no saved position opens staggered from the ones already open, never exactly on top of them
+  function cascade(w) {
+    var open = document.querySelectorAll('.win:not([hidden])').length;
+    var step = open % 6;
+    w.style.left = Math.max(8, innerWidth - w.offsetWidth - 24 - step * 34) + 'px';
+    w.style.top = (56 + step * 34) + 'px';
+  }
   function make(sec, key) {
     var w = document.createElement('div'); w.className = 'win'; w.hidden = true; w.dataset.key = key;
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', sec.dataset.title || key);
@@ -69,9 +86,10 @@
     var timer;
     function sync() {
       clearTimeout(timer);
-      var btn = document.querySelector('#dock [data-tab="' + key + '"], #dock #' + (key === 'waiting' ? 'waitBtn' : key === 'auth' ? 'authBtn' : '_'));
+      var btn = document.querySelector('#dock [data-tab="' + key + '"], #dockMore [data-tab="' + key + '"], #' + (key === 'waiting' ? 'waitBtn' : key === 'auth' ? 'authBtn' : '_'));
       if (btn) btn.classList.toggle('on', !sec.hidden);
-      if (!sec.hidden) { w.hidden = false; clamp(w); front(w); requestAnimationFrame(function () { w.classList.add('open'); }); }
+      moreSync();
+      if (!sec.hidden) { if (!w.dataset.placed) { w.dataset.placed = '1'; if (!saved[key]) cascade(w); } w.hidden = false; clamp(w); front(w); requestAnimationFrame(function () { w.classList.add('open'); }); }
       else { w.classList.remove('open'); timer = setTimeout(function () { w.hidden = true; }, 220); }
     }
     new MutationObserver(sync).observe(sec, { attributes: true, attributeFilter: ['hidden'] });
@@ -84,7 +102,7 @@
   wins.waiting.w.style.width = '360px'; wins.waiting.w.style.height = '380px';
 
   function toggle(sec) { sec.hidden = !sec.hidden; }
-  document.querySelectorAll('#dock [data-tab]').forEach(function (b) {
+  document.querySelectorAll('#dock [data-tab], #dockMore [data-tab]').forEach(function (b) {
     b.addEventListener('click', function () {
       var k = b.dataset.tab, o = wins[k];
       if (o) { if (!o.sec.hidden && !o.w.classList.contains('top')) front(o.w); else toggle(o.sec); }

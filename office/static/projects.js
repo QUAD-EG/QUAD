@@ -202,11 +202,13 @@
   var KIND = { running: ['🟢 شغّال', 'st-run'], stopped: ['🟠 واقف', 'st-wait'], waiting: ['🟡 مستني', 'st-wait'], failed: ['🔴 فشل', 'st-fail'], done: ['✅ خلص', 'st-done'], queued: ['⚪ لسه ما بدأش', 'st-none'] };
   // one responsible owner employee per project + the departments working in parallel right now + direct handoff notes
   function ownerLine(p) {
-    var bits = [];
-    if (p.owner_agent) bits.push('المسؤول عن المشروع: ' + nameOf(p.owner_agent));
-    if (p.parallel && p.parallel.length > 1) bits.push('شغّالين بالتوازي: ' + p.parallel.map(function (n) { return nameOf(n); }).join(' + '));
-    if (p.handoffs && p.handoffs.length) bits.push('تسليمات مباشرة بين الموظفين: ' + p.handoffs.length);
-    return el('div', { 'class': 'pj-owner', text: bits.join(' · ') || ' ' });
+    var chips = [];
+    function chip(cls, t) { chips.push(el('span', { 'class': 'pj-chip ' + cls, text: t })); }
+    if (p.owner_agent) chip('own', '👤 المسؤول: ' + nameOf(p.owner_agent));
+    if (p.parallel && p.parallel.length > 1) chip('par', '⇉ بالتوازي: ' + p.parallel.map(function (n) { return nameOf(n); }).join(' + '));
+    if (p.handoffs && p.handoffs.length) chip('hnd', '⇄ تسليمات: ' + p.handoffs.length);
+    if (p.escalations > 0) chip('esc', '⚠ تصعيد للمسؤول: ' + p.escalations);
+    return el('div', { 'class': 'pj-owner' }, chips);
   }
   function statusLine(p) {
     var s = p.status || { kind: 'queued', reason_ar: '' }, k = KIND[s.kind] || KIND.queued, who = s.kind === 'running' && p.current_stage ? ' (' + (nameOf(p.current_stage) || p.current_stage) + ')' : '';
