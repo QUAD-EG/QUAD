@@ -55,7 +55,7 @@ test('finance and the manager chat (QUAD_GUARD_ALLOW_SECRET=1) may read it', () 
 
 test('wiring: runOnce adds the guard hook with Bash, the deny rules, and secret only for finance and the manager', () => {
   const srv = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf-8');
-  assert.ok(/matcher: 'Read\|Write\|Edit\|MultiEdit\|Glob\|Grep\|Bash'/.test(srv));
+  assert.ok(/matcher: 'Read\|Write\|Edit\|MultiEdit\|Glob\|Grep\|Bash\|mcp__c_\.\*'/.test(srv));
   assert.ok(/if \(!guard && !secret\) guard = /.test(srv) && /Read\(\*\*\/pricing-internal\.json\)/.test(srv));
   assert.ok(/QUAD_GUARD_ALLOW_SECRET: secret \? '1' : ''/.test(srv));
   assert.ok(/secret: st\.agent === 'finance'/.test(fs.readFileSync(path.join(__dirname, '..', 'pipeline.js'), 'utf-8')));
