@@ -1036,6 +1036,16 @@ function handle(req, res) {
     if (urlPath === '/api/whoami') return send(res, 200, { app: 'quad-office', pid: process.pid });
     if (urlPath === '/api/agents') return send(res, 200, agents());
     if (urlPath === '/api/projects') return send(res, 200, projects());
+    if (urlPath === '/api/flow') {
+      // company flow as Mermaid text + live per-stage status of one project (default: the newest). Read-only, no model call.
+      const P = require('./pipeline.js'); const list = projects();
+      const want = (new URL(req.url, 'http://x').searchParams.get('project') || '');
+      const pj = list.find((x) => x.id === want) || list[0] || null;
+      let st = {}, owner = 'orchestrator', esc = [], hand = [];
+      if (pj) { try { const j = readJson(path.join(PROJECTS, pj.id, 'status.json')); if (isObj(j)) { owner = P.OWNER_DEFAULT; if (typeof j.owner_agent === 'string' && /^[a-z-]{2,30}$/.test(j.owner_agent)) owner = j.owner_agent; for (const r of Array.isArray(j.stages) ? j.stages : []) if (r && typeof r.name === 'string') st[r.name] = String(r.status || 'pending'); esc = Array.isArray(j.escalations) ? j.escalations.slice(0, 20) : []; hand = Array.isArray(j.handoffs) ? j.handoffs.slice(0, 60) : []; } } catch { /* no status yet */ } }
+      return send(res, 200, { project: pj ? pj.id : null, projects: list.slice(0, 30).map((x) => x.id), owner, status: st, escalations: esc, handoffs: hand,
+        stages: P.STAGES.map((d) => ({ name: d.name, agent: d.agent, deps: d.deps, gate: Boolean(d.gate) })), mermaid: P.board.flowMermaid(P.STAGES, owner) });
+    }
     { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
     { const sm = /^\/api\/projects\/(P-\d+)\/screenshots$/.exec(urlPath);
       if (sm) { let l = []; try { l = fs.readdirSync(path.join(PROJECTS, sm[1], 'qa', 'screenshots')).filter((f) => SHOT_RE.test(f)).sort().slice(0, 60); } catch { /* none */ } return send(res, 200, { files: l }); } }
