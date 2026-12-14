@@ -40,6 +40,7 @@ td.num input{min-width:80px}
 .pj-strip .st-done{background:#16a34a}.pj-strip .st-run{background:#2563eb}.pj-strip .st-wait{background:#d97706}
 .pj-strip .st-fail{background:#dc2626}.pj-strip .st-skip{background:#e8ebf0;outline:1px solid #cbd0d8}
 .pj-cur{font-size:12px;color:#4b5563}
+.pj-owner{font-size:12px;color:#4b5563}
 .pj-need{color:#92400e}
 .pj-cmd{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}
 .pj-cmd small{flex-basis:100%;color:#4b5563}
@@ -381,3 +382,10 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 #tab-providers .tl-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 #tab-providers .tl-name{font-weight:600}
 .pj-shots{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.pj-shots img{height:64px;width:auto;border-radius:6px;border:1px solid var(--line);background:#0b1020;cursor:zoom-in}
+.flow-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.flow-leg i{display:inline-block;width:12px;height:12px;border:1px solid #6b7280;border-radius:3px;vertical-align:middle}
+.flow-note{font-size:12px;color:#4b5563;margin:4px 0}
+.flow-esc{color:#b45309;font-size:13px}
+.flow-box{overflow:auto;direction:ltr;background:#fff;border-radius:8px;padding:8px;max-height:70vh}
+#tab-flow pre{direction:ltr;text-align:left;font-size:11px;overflow:auto;max-height:30vh}
+.pv-card{border:1px solid #d1d5db;border-radius:8px;padding:8px;margin:6px 0}

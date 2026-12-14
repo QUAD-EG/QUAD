@@ -16,7 +16,7 @@ const ROLE_RE = /^[a-z][a-z0-9-]{1,30}$/;
 
 const mask = (t) => (t ? 'fig••••' : '');
 
-function createMcpRegistry({ dataDir, platform = process.platform, exec, execFileImpl = execFile } = {}) {
+function createMcpRegistry({ dataDir, platform = process.platform, exec, execFileImpl = execFile, custom = null } = {}) {
   if (!dataDir) throw new Error('dataDir required');
   const toggleFile = path.join(dataDir, 'tools.json');
   const store = createTokenStore(exec ? { file: path.join(dataDir, 'figma-token'), platform, exec } : { file: path.join(dataDir, 'figma-token'), platform });
@@ -58,7 +58,9 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
   }
   // Servers this role gets right now: allowed for the role AND enabled (figma: only with a saved token).
   function serversFor(role) {
-    const out = {}; if (!ROLE_RE.test(String(role || '')) || !ROLE_SERVERS[role]) return out;
+    const out = {}; if (!ROLE_RE.test(String(role || ''))) return out;
+    if (custom) { try { Object.assign(out, custom.serversFor(role).servers); } catch { /* ignore broken custom list */ } }
+    if (!ROLE_SERVERS[role]) return out;
     const tg = toggles(), defs = serverDefs(role);
     for (const name of ROLE_SERVERS[role]) {
       if (name !== 'figma' && !tg[name]) continue;
@@ -74,7 +76,8 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
     const servers = serversFor(role), names = Object.keys(servers);
     const file = configPath(role);
     atomic(file, JSON.stringify({ mcpServers: servers }, null, 2) + '\n');
-    return names.length ? { file, names, env: names.includes('figma') ? { FIGMA_API_KEY: readFigma() } : {} } : null;
+    let cenv = {}; if (custom) { try { cenv = custom.serversFor(role).env; } catch { cenv = {}; } }
+    return names.length ? { file, names, env: Object.assign({}, cenv, names.includes('figma') ? { FIGMA_API_KEY: readFigma() } : {}) } : null;
   }
   function probe(cmd, args, timeout = 2500) {
     return new Promise((resolve) => {

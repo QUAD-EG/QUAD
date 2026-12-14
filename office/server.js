@@ -305,7 +305,7 @@ function projects() {
     let title = null;
     try { title = [...readText(path.join(d, 'input', 'request.txt'))].slice(0, 80).join('') || null; } catch { /* ignore */ }
     const pa = isObj(s.pending_approval) ? pendingInfo(n, d, s.pending_approval) : null;
-    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, title, hasWorkspace: preview.hasWorkspace(n), stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
+    return { id: n, state: s.state || 'unknown', current_stage: s.current_stage ?? null, owner_agent: typeof s.owner_agent === 'string' ? s.owner_agent : null, parallel: pipeline.isRunning(n) && Array.isArray(s.parallel) ? s.parallel.filter((x) => typeof x === 'string').slice(0, 8) : [], handoffs: Array.isArray(s.handoffs) ? s.handoffs.slice(0, 30).map((h) => ({ from: String(h && h.from || ''), to: String(h && h.to || '') })) : [], title, hasWorkspace: preview.hasWorkspace(n), stages: normStages(s.stages), pending: pa, status: statusOf(n, d, s, pa) };
   });
 }
 
@@ -554,7 +554,7 @@ const MODELS = ['haiku', 'sonnet']; // opus is never selected from here
 function guardSettings() {
   const base = JSON.parse(fs.readFileSync(path.join(__dirname, 'chat-settings.json'), 'utf-8'));
   const fwd = (p) => p.replace(/\\/g, '/');
-  base.hooks = { PreToolUse: [{ matcher: 'Read|Write|Edit|MultiEdit|Glob|Grep|Bash', hooks: [{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(path.join(__dirname, 'guard.js'))}"` }] }] };
+  base.hooks = { PreToolUse: [{ matcher: 'Read|Write|Edit|MultiEdit|Glob|Grep|Bash|mcp__c_.*', hooks: [{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(path.join(__dirname, 'guard.js'))}"` }] }] };
   const f = path.join(DATA, 'agent-settings.json'); const txt = JSON.stringify(base, null, 2);
   fs.mkdirSync(DATA, { recursive: true });
   try { if (fs.readFileSync(f, 'utf-8') === txt) return f; } catch { /* write below */ }
@@ -573,39 +573,58 @@ const deliver = require('./deliver.js');
 process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { preview.stop(); } catch { /* best effort */ } process.exit(0); });
 const SHOT_RE = /^[\w][\w.-]{0,100}\.png$/i;
-const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA });
+const connections = require('./connections.js').createConnections({ dataDir: DATA });
+const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA, custom: connections });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
-async function runNvidia(prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
-  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter' };
+// Text-only providers (NVIDIA, OpenAI, Gemini, OpenCode): no tools, files come back as a fenced quad-files block applied through the same guard.
+const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode' };
+async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
+  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
+  // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
+  if (write && role === 'finance') return { ok: false, err: 'Finance runs with the internal price floors stay on Claude Code', noHttp: true };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
   const system = 'You are a QUAD company employee. You have no tools and cannot read files; everything you need is in the message.'
     + (write ? ' To create or change files, end your answer with ONE fenced block ```quad-files containing JSON {"files":[{"path":"relative/path","content":"..."}]}; paths are relative to the working folder and only your own folders are accepted.' : '')
     + ' Reply in the language the task asks for.';
-  const r = await providers.callNvidia({ model, system, prompt: prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : ''), timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
+  const r = await providers.callHttp(provider, { model, system, prompt: prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : ''), timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
   if (r.stopped) return r.text ? { ok: true, text: r.text, stopped: true } : { ok: false, err: 'stopped', stopped: true };
-  if (!r.ok) return { ok: false, err: 'NVIDIA: ' + r.err };
+  if (!r.ok) return { ok: false, err: (HTTP_LABEL[provider] || provider) + ': ' + r.err };
   if (write && guard) applyFiles(r.text, cwd, guard.write || [], { allowSecretName: false, deny: guard.deny || [] });
   return { ok: true, text: r.text, tokens: r.tokens };
 }
+// The employee's chosen provider, then the fallback order set in the Models tab, then Claude on the default model (Haiku). Returns the result, or { fallback: model } to run Claude.
+async function runHttpChain(prompt, first, o) {
+  const failed = []; let rt = first;
+  for (let i = 0; i < 6 && rt && rt.provider !== 'claude'; i++) {
+    const r = await runHttp(rt.provider, prompt, Object.assign({}, o, { model: rt.model }));
+    if (r.ok || r.stopped) return r;
+    failed.push(rt.provider);
+    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel)[0];
+  }
+  return { fallback: rt && rt.provider === 'claude' ? rt.model : o.defaultModel };
+}
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false } = {}) {
+function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
   // a deny rule and a default guard that keeps it inside cwd (+ skills) for writes.
   if (!guard && !secret) guard = { read: [cwd, path.join(ROOT, 'company'), path.join(ROOT, 'skills'), path.join(DATA, 'uploads')], write: write ? [cwd] : [], deny: [PRICING_INTERNAL] };
   if (guard && !secret) guard.deny = Array.from(new Set((guard.deny || []).concat([PRICING_INTERNAL])));
-  if (role && !selfImprove) {
+  if (role && !selfImprove && !routed) {
     const rt = providers.getForAgent(role, model);
-    if (rt.provider === 'nvidia') return runNvidia(prompt, { role, model: rt.model, cwd, write, guard, timeoutMs, json, onDelta, signal });
+    if (rt.provider !== 'claude') {
+      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, defaultModel: model })
+        .then((r) => (r.fallback ? runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true }) : r));
+    }
     model = rt.model;
   }
   return new Promise((resolve) => {
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
@@ -923,6 +942,22 @@ function handle(req, res) {
     return send(res, 404, { errors: ['not found'] });
   }
 
+  if (urlPath === '/api/connections' || urlPath.startsWith('/api/connections/') || urlPath === '/api/skills/catalog' || urlPath === '/api/skills/create' || urlPath === '/api/skills/install' || /^\/api\/skills\/[a-z0-9-]+$/.test(urlPath)) {
+    const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
+    const fail = (r) => out(400, { ok: false, errors: r.errors || [r.err || 'فشل'] });
+    const note = (t) => { try { chatAppend('team', 'system', t); } catch { /* best effort */ } };
+    if (method === 'GET' && urlPath === '/api/connections') return out(200, { connections: connections.list(), permissions: connections.permissions(), roles: require('./connections.js').ROLES, builtin: mcpReg.toggles(), guardrails: ['أي أداة بتبعت أو تنشر أو تدفع أو تمسح بتتمنع (مسودة بس لحد موافقتك)', 'الـ API للقراءة فقط (GET)', 'الموضوعات الممنوعة بتتمنع'] });
+    if (method === 'GET' && urlPath === '/api/skills/catalog') return out(200, { skills: skills.catalog() });
+    if (isRemoteReq) return out(403, { errors: ['local only'] });
+    if (method === 'POST' && urlPath === '/api/connections') return readBody(req, res, (d) => { const r = connections.add(isObj(d) ? d : {}); if (!r.ok) return fail(r); note(`ربط جديد: ${r.connection.name} (${r.connection.kind})`); return out(200, r); });
+    { const m = /^\/api\/connections\/([a-z][a-z0-9]{1,23})$/.exec(urlPath);
+      if (m && method === 'PUT') return readBody(req, res, (d) => { const r = connections.update(m[1], isObj(d) ? d : {}); return r.ok ? out(200, r) : fail(r); });
+      if (m && method === 'DELETE') { const r = connections.remove(m[1]); return r.ok ? out(200, r) : fail(r); } }
+    if (method === 'POST' && urlPath === '/api/skills/create') return readBody(req, res, (d) => { const b = isObj(d) ? d : {}; const r = skills.create({ name: b.name, description: b.description, body: b.body, by: 'owner' }); if (!r.ok) return fail(r); note(`اتعمل skill جديد "${r.name}"`); return out(200, r); });
+    if (method === 'POST' && urlPath === '/api/skills/install') return readBody(req, res, (d) => { const b = isObj(d) ? d : {}; skills.install(b.url, b.name).then((r) => { if (!r.ok) return fail(r); note(`اتثبّت skill "${r.name}" من GitHub`); return out(200, r); }, () => out(500, { ok: false, errors: ['فشل التثبيت'] })); });
+    { const m = /^\/api\/skills\/([a-z0-9-]+)$/.exec(urlPath); if (m && method === 'DELETE') { const r = skills.remove(m[1]); return r.ok ? out(200, r) : fail(r); } }
+    return out(404, { errors: ['not found'] });
+  }
   if (urlPath === '/api/tools/status' || urlPath === '/api/tools/config' || urlPath === '/api/tools/figma-token') {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
     if (method === 'GET' && urlPath === '/api/tools/status') return mcpReg.status().then((v) => out(200, v), () => out(500, { errors: ['status failed'] }));
@@ -944,10 +979,12 @@ function handle(req, res) {
     const out = (code, body) => send(res, code, body, undefined, noStore);
     if (method === 'GET' && urlPath === '/api/providers') return out(200, Object.assign(providers.status(), { presets: NVIDIA_PRESETS }));
     if (method === 'GET' && urlPath === '/api/providers/nvidia-models') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchNvidiaModels().then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); }
+    { const mm = /^\/api\/providers\/models\/([a-z]{3,12})$/.exec(urlPath);
+      if (mm && method === 'GET') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchModels(mm[1]).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); } }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (method === 'POST' && urlPath === '/api/providers/agents') return readBody(req, res, (d) => {
-      const r = providers.setAgents(d && d.agents);
-      return r.ok ? out(200, { ok: true, agents: r.agents }) : out(400, { ok: false, errors: r.errors });
+      const r = providers.setAgents(d && d.agents, d && d.fallback);
+      return r.ok ? out(200, { ok: true, agents: r.agents, fallback: r.fallback }) : out(400, { ok: false, errors: r.errors });
     });
     if (method === 'POST' && urlPath === '/api/providers/nvidia-key') return readBody(req, res, async (d) => {
       const r = providers.setKey(d && d.apiKey);
@@ -957,7 +994,16 @@ function handle(req, res) {
       return out(200, body);
     });
     if (method === 'DELETE' && urlPath === '/api/providers/nvidia-key') { const r = providers.deleteKey(); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }
-    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testNvidia({ model: d && d.model })));
+    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testHttp(d && typeof d.provider === 'string' ? d.provider : 'nvidia', { model: d && d.model })));
+    { const km = /^\/api\/providers\/key\/([a-z]{3,12})$/.exec(urlPath);
+      if (km && method === 'POST') return readBody(req, res, async (d) => {
+        const r = providers.setProviderKey(km[1], d && d.apiKey);
+        if (!r.ok) return out(400, { ok: false, errors: [r.error] });
+        const body = { ok: true, maskedKey: r.maskedKey };
+        if (d && d.test === true) body.testResult = await providers.testHttp(km[1], { model: d.model });
+        return out(200, body);
+      });
+      if (km && method === 'DELETE') { const r = providers.deleteProviderKey(km[1]); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); } }
     return out(404, { errors: ['not found'] });
   }
   if (urlPath.startsWith('/api/telegram')) {
@@ -1019,6 +1065,16 @@ function handle(req, res) {
     if (urlPath === '/api/whoami') return send(res, 200, { app: 'quad-office', pid: process.pid });
     if (urlPath === '/api/agents') return send(res, 200, agents());
     if (urlPath === '/api/projects') return send(res, 200, projects());
+    if (urlPath === '/api/flow') {
+      // company flow as Mermaid text + live per-stage status of one project (default: the newest). Read-only, no model call.
+      const P = require('./pipeline.js'); const list = projects();
+      const want = (new URL(req.url, 'http://x').searchParams.get('project') || '');
+      const pj = list.find((x) => x.id === want) || list[0] || null;
+      let st = {}, owner = 'orchestrator', esc = [], hand = [];
+      if (pj) { try { const j = readJson(path.join(PROJECTS, pj.id, 'status.json')); if (isObj(j)) { owner = P.OWNER_DEFAULT; if (typeof j.owner_agent === 'string' && /^[a-z-]{2,30}$/.test(j.owner_agent)) owner = j.owner_agent; for (const r of Array.isArray(j.stages) ? j.stages : []) if (r && typeof r.name === 'string') st[r.name] = String(r.status || 'pending'); esc = Array.isArray(j.escalations) ? j.escalations.slice(0, 20) : []; hand = Array.isArray(j.handoffs) ? j.handoffs.slice(0, 60) : []; } } catch { /* no status yet */ } }
+      return send(res, 200, { project: pj ? pj.id : null, projects: list.slice(0, 30).map((x) => x.id), owner, status: st, escalations: esc, handoffs: hand,
+        stages: P.STAGES.map((d) => ({ name: d.name, agent: d.agent, deps: d.deps, gate: Boolean(d.gate) })), mermaid: P.board.flowMermaid(P.STAGES, owner) });
+    }
     { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
     { const sm = /^\/api\/projects\/(P-\d+)\/screenshots$/.exec(urlPath);
       if (sm) { let l = []; try { l = fs.readdirSync(path.join(PROJECTS, sm[1], 'qa', 'screenshots')).filter((f) => SHOT_RE.test(f)).sort().slice(0, 60); } catch { /* none */ } return send(res, 200, { files: l }); } }

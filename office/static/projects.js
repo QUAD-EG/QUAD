@@ -200,6 +200,14 @@
     return ul;
   }
   var KIND = { running: ['🟢 شغّال', 'st-run'], stopped: ['🟠 واقف', 'st-wait'], waiting: ['🟡 مستني', 'st-wait'], failed: ['🔴 فشل', 'st-fail'], done: ['✅ خلص', 'st-done'], queued: ['⚪ لسه ما بدأش', 'st-none'] };
+  // one responsible owner employee per project + the departments working in parallel right now + direct handoff notes
+  function ownerLine(p) {
+    var bits = [];
+    if (p.owner_agent) bits.push('المسؤول عن المشروع: ' + nameOf(p.owner_agent));
+    if (p.parallel && p.parallel.length > 1) bits.push('شغّالين بالتوازي: ' + p.parallel.map(function (n) { return nameOf(n); }).join(' + '));
+    if (p.handoffs && p.handoffs.length) bits.push('تسليمات مباشرة بين الموظفين: ' + p.handoffs.length);
+    return el('div', { 'class': 'pj-owner', text: bits.join(' · ') || ' ' });
+  }
   function statusLine(p) {
     var s = p.status || { kind: 'queued', reason_ar: '' }, k = KIND[s.kind] || KIND.queued, who = s.kind === 'running' && p.current_stage ? ' (' + (nameOf(p.current_stage) || p.current_stage) + ')' : '';
     return el('div', { 'class': 'pj-status ' + k[1], role: 'status' }, [el('strong', { text: k[0] + who }), el('span', { text: ' ' + (s.reason_ar || '') })]);
@@ -277,7 +285,7 @@
         var card = el('article', { 'class': 'pj-card', 'aria-label': 'مشروع ' + p.id }, [
           el('div', { 'class': 'row' }, [el('strong', { text: p.id + (p.title ? ' - ' + p.title : '') }),
             el('span', { 'class': 'pj-state' + (wait ? ' st-wait' : ''), text: STATE[p.state] || p.state || '-' })]),
-          el('div', { 'class': 'pj-cur', text: 'المرحلة الحالية: ' + (nameOf(p.current_stage) || '-') }), statusLine(p), strip(p)].concat(p.stages && p.stages.qa ? [shots(p)] : []));
+          el('div', { 'class': 'pj-cur', text: 'المرحلة الحالية: ' + (nameOf(p.current_stage) || '-') }), ownerLine(p), statusLine(p), strip(p)].concat(p.stages && p.stages.qa ? [shots(p)] : []));
         if (wait) {
           card.appendChild(el('strong', { 'class': 'pj-need', text: 'محتاج موافقتك' + (p.pending ? ': ' + nameOf(p.pending.stage) : '') }));
           if (p.pending) card.appendChild(pendingBlock(p));
