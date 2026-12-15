@@ -1,8 +1,8 @@
 /* "أدوات المشروع (MCP & CLI)" card inside the models tab. DOM built with createElement + textContent only. */
 (function () {
   'use strict';
-  var box = document.createElement('div'); box.className = 'tl-card'; box.id = 'tl-card';
-  var st = null, msg;
+  var boxes = [], st = null, msg;
+  function newBox() { var b = document.createElement('div'); b.className = 'tl-card'; boxes.push(b); if (st) build(b); return b; }
   function el(t, c, txt) { var e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; }
   function api(method, url, body) {
     var o = { method: method, headers: { 'Content-Type': 'application/json' }, cache: 'no-store' };
@@ -20,7 +20,8 @@
     row.append(cb, el('span', 'tl-name', label), badge(avail), el('span', 'pv-note', hint));
     return row;
   }
-  function build() {
+  function buildAll() { boxes = boxes.filter(function (b) { return b.isConnected || b === boxes[0]; }); boxes.forEach(build); }
+  function build(box) {
     box.textContent = '';
     var a = st.availability || {};
     box.append(el('h3', null, 'أدوات المشروع (MCP & CLI)'), el('div', 'pv-note', 'كل الإعدادات داخل مجلد QUAD بس، ومفيش أي تغيير في إعدادات Claude العامة. لو الأداة مش مثبتة الموظف بيكمّل من غيرها.'));
@@ -40,8 +41,8 @@
     fr.append(fs, fin, bs, bd); box.append(fr);
     msg = el('div', 'pv-msg'); msg.setAttribute('role', 'status'); box.append(msg);
   }
-  function load() { return api('GET', '/api/tools/status').then(function (j) { if (j && j.toggles) { st = j; build(); } }).catch(function () {}); }
+  function load() { return api('GET', '/api/tools/status').then(function (j) { if (j && j.toggles) { st = j; buildAll(); } }).catch(function () {}); }
   document.querySelectorAll('[data-tab="providers"]').forEach(function (b) { b.addEventListener('click', load); });
-  window.QuadTools = { node: function () { return box; }, load: load };
+  window.QuadTools = { node: newBox, load: load };
   load();
 })();

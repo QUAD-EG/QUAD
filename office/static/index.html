@@ -13,13 +13,14 @@
 </head>
 <body>
 <div id="stage" aria-label="المكتب"></div>
+<div id="mbar" class="mbar" role="toolbar" aria-label="شريط المراقبة" hidden></div>
 <div id="brand"><i></i>QUAD</div>
 <nav id="dock" aria-label="النوافذ">
-  <button data-tab="manager" data-ico="chat" aria-label="المدير"><span>المدير</span></button>
+  <button data-tab="coordinator" data-ico="chat" aria-label="المدير"><span>المدير</span></button>
   <button data-tab="projects" data-ico="folder" aria-label="المشاريع"><span>المشاريع</span></button>
   <button data-tab="flow" data-ico="flow" aria-label="مخطط الشغل"><span>المخطط</span></button>
   <button data-tab="chat" data-ico="team" aria-label="الفريق"><span>الفريق</span></button>
-  <button data-tab="meeting" data-ico="mic" aria-label="اجتماع"><span>اجتماع</span></button>
+  <button data-tab="hire" data-ico="plus" aria-label="تعيين موظف"><span>تعيين</span></button>
   <i class="sep" aria-hidden="true"></i>
   <button id="moreBtn" data-ico="grid" aria-label="المزيد" aria-expanded="false" aria-controls="dockMore"><span>المزيد</span></button>
   <i class="sep" aria-hidden="true"></i>
@@ -32,6 +33,11 @@
   <button data-tab="pricing" data-ico="tag" role="menuitem"><span>الأسعار</span></button>
   <button data-tab="org" data-ico="org" role="menuitem"><span>الهيكل</span></button>
   <button data-tab="monitor" data-ico="cpu" role="menuitem"><span>المراقبة</span></button>
+  <p>الفريق والأدوات</p>
+  <button data-tab="skills" data-ico="book" role="menuitem"><span>الـ Skills</span></button>
+  <button data-tab="tools" data-ico="wrench" role="menuitem"><span>الأدوات</span></button>
+  <button data-tab="memory" data-ico="brain" role="menuitem"><span>الذاكرة</span></button>
+  <button data-tab="integrations" data-ico="send" role="menuitem"><span>التكاملات</span></button>
   <p>الإعدادات</p>
   <button data-tab="providers" data-ico="cpu" role="menuitem"><span>النماذج</span></button>
   <button data-tab="connections" data-ico="plug" role="menuitem"><span>ربط</span></button>
@@ -130,36 +136,15 @@
   <section id="tab-chat" role="tabpanel" data-title="شات الفريق" aria-label="شات الفريق" hidden>
     <div id="teamChat" class="chat"></div>
   </section>
-  <section id="tab-manager" role="tabpanel" data-title="المدير" aria-label="شات المدير" hidden>
-    <div id="mgrChat" class="chat"></div>
+  <section id="tab-coordinator" role="tabpanel" data-title="المدير (المنسّق)" aria-label="شات المدير" hidden>
     <div id="mgrGates"></div>
-    <h3>المهام</h3><div id="mgrTasks" class="panel-list" aria-live="polite"></div>
   </section>
-  <section id="tab-meeting" role="tabpanel" data-title="غرفة الاجتماعات" aria-label="غرفة الاجتماعات" hidden>
-    <div class="mt-layout">
-      <aside class="mt-side">
-        <form id="mtNew">
-          
-          <input type="text" id="mtTitle" placeholder="عنوان الاجتماع">
-          <fieldset><legend>الحضور</legend><div id="mtAttendees" class="mt-atts">جارٍ التحميل…</div></fieldset>
-          <button type="submit" id="mtCreate" class="primary">ابدأ الاجتماع</button>
-        </form>
-        <span id="mtMsg" aria-live="polite"></span>
-        <div id="mtList" class="mt-list" aria-live="polite"></div>
-      </aside>
-      <div class="mt-main">
-        <div id="mtEmpty" class="empty">لا يوجد اجتماع مفتوح</div>
-        <div id="mtRoom" hidden>
-          <div class="mt-head">
-            <div><strong id="mtRoomTitle"></strong><div id="mtRoomPeople" class="chat-note"></div></div>
-            <div class="mt-actions"><button type="button" id="mtSpeak" aria-pressed="false">🔊</button><button type="button" id="mtEnd" class="danger">إنهاء الاجتماع</button></div>
-          </div>
-          <div id="mtChat" class="chat"></div>
-          <div id="mtMinutes" class="mt-minutes" hidden></div>
-        </div>
-      </div>
-    </div>
-  </section>
+  <section id="tab-focus" role="tabpanel" data-title="وضع التركيز" aria-label="وضع التركيز" hidden></section>
+  <section id="tab-hire" role="tabpanel" data-title="تعيين موظف" aria-label="تعيين موظف" hidden></section>
+  <section id="tab-skills" role="tabpanel" data-title="الـ Skills" aria-label="الـ Skills" hidden></section>
+  <section id="tab-tools" role="tabpanel" data-title="أدوات الموظفين" aria-label="أدوات الموظفين" hidden></section>
+  <section id="tab-memory" role="tabpanel" data-title="ذاكرة الشركة" aria-label="ذاكرة الشركة" hidden></section>
+  <section id="tab-integrations" role="tabpanel" data-title="التكاملات" aria-label="التكاملات" hidden></section>
 </main>
 <script src="vendor/qrcode.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(function(){});</script>
@@ -174,12 +159,15 @@
 <script src="chat.js"></script>
 <script src="org.js"></script>
 <script src="monitor.js"></script>
+<script src="preview.js"></script>
+<script src="coordinator.js"></script>
+<script src="focus.js"></script>
 <script src="flow.js"></script>
 <script src="telegram.js"></script>
 <script src="tools.js"></script>
+<script src="drawers.js"></script>
 <script src="providers.js"></script>
 <script src="connections.js"></script>
-<script src="meeting.js"></script>
 <script src="desk.js"></script>
 <script src="remote.js"></script>
 <script type="module" src="office3d.js"></script>

@@ -25,7 +25,7 @@
       var meta = el('small', null, 'توكنز ' + fmt(b.tokensToday || 0) + '/' + fmt(b.maxDailyTokens || 0) + ' · $' + (b.usdToday || 0).toFixed(2) + '/$' + (b.maxDailyUsd || 0));
       var badge = el('span', 'mon-badge ' + (b.circuitOpen ? 'bad' : 'ok'), b.circuitOpen ? 'مفتوح' : 'سليم');
       card.append(top, bar, meta, badge);
-      card.onclick = function () { open(a.role); };
+      card.onclick = function () { if (window.QuadFocus) window.QuadFocus.open(a.role); else open(a.role); };
       grid.append(card);
     });
   }
@@ -123,7 +123,7 @@
 
   /* 3D office: a "مراقبة" button on the employee panel opens Focus Mode on that agent */
   var close = document.getElementById('o3Close');
-  if (close && close.parentNode) { var fb = btn('مراقبة', function () { var p = document.getElementById('o3Panel'); if (p && p.dataset.agent) open(p.dataset.agent); }, 'mon-o3'); close.parentNode.insertBefore(fb, close.nextSibling); }
+  if (close && close.parentNode) { var fb = btn('مراقبة', function () { var p = document.getElementById('o3Panel'); if (p && p.dataset.agent) { if (window.QuadFocus) window.QuadFocus.open(p.dataset.agent); else open(p.dataset.agent); } }, 'mon-o3'); close.parentNode.insertBefore(fb, close.nextSibling); }
 
   function sync() { if (!sec.hidden) { loadAgents(); if (!pollT) pollT = setInterval(loadAgents, 5000); connect(); } else { clearInterval(pollT); pollT = null; } }
   loadAgents(); connect();

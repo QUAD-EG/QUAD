@@ -22,18 +22,34 @@
   }
 
   // Safe Markdown: DOM nodes only (textContent), no HTML parsing. Supports headings, quotes, tables, ``` code blocks, `code`, **bold**, *italic*, [text](http(s) url), "- " lists.
+  // Clickable file paths (open the safe preview modal, window.QuadPreview). Plain text: only paths with a folder; `code` spans: also bare file names.
+  var PATH_RE = /(?<![\w\/\\:.@=-])(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]*\w\.[A-Za-z0-9]{1,8}(?::\d+)?(?![\w\/])/g;
+  var FILE_RE = /^(?:[\w.-]+\/)*[\w.-]+\.(?:md|json|jsx?|tsx?|css|html|py|txt|ya?ml|sh|sql|cjs|mjs|csv|toml|ini|cmd|vbs)(?::\d+)?$/;
+  function pathBtn(p) {
+    var b = el('button', { type: 'button', 'class': 'file-link', title: 'معاينة الملف', dir: 'ltr' }, p);
+    b.onclick = function () { if (window.QuadPreview) window.QuadPreview.open(p.replace(/:\d+$/, '')); };
+    return b;
+  }
+  function textWithPaths(parent, text) {
+    var re = new RegExp(PATH_RE.source, 'g'), last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      parent.appendChild(pathBtn(m[0])); last = m.index + m[0].length;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
   function inline(parent, text) {
     var re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:https?:\/\/)[^)\s]+\))/g, last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if (m.index > last) textWithPaths(parent, text.slice(last, m.index));
       var t = m[0];
-      if (t[0] === '`') parent.appendChild(el('code', {}, t.slice(1, -1)));
+      if (t[0] === '`') { var cs = t.slice(1, -1); if (FILE_RE.test(cs) && window.QuadPreview) parent.appendChild(pathBtn(cs)); else parent.appendChild(el('code', {}, cs)); }
       else if (t.slice(0, 2) === '**') parent.appendChild(el('strong', {}, t.slice(2, -2)));
       else if (t[0] === '*') parent.appendChild(el('em', {}, t.slice(1, -1)));
       else { var k = /^\[([^\]]+)\]\((.+)\)$/.exec(t); var a = el('a', { href: k[2], target: '_blank', rel: 'noopener noreferrer' }, k[1]); parent.appendChild(a); }
       last = m.index + t.length;
     }
-    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+    if (last < text.length) textWithPaths(parent, text.slice(last));
   }
   function flashBtn(b, label, fn) {
     b.onclick = function () {
@@ -225,6 +241,7 @@
       markRegen(); applySearch();
       if (stick) list.scrollTop = list.scrollHeight;
       loaded = true;
+      if (opts.afterRender) { try { opts.afterRender(list); } catch (e) { /* decoration must not break the chat */ } }
       if (opts.onMessages) opts.onMessages(msgs);
     }
     function poll() {
@@ -337,7 +354,7 @@
     return {
       start: function () { active = true; loaded = false; shown = []; poll(); clearInterval(timer); timer = setInterval(poll, 5000); openStream(); },
       stop: function () { active = false; sb = null; roundOn = false; stopBtn.hidden = true; clearTimeout(fast); fast = null; clearInterval(timer); timer = null; closeStream(); if (voice) voice.stop(); },
-      setReadOnly: setReadOnly
+      setReadOnly: setReadOnly, textarea: ta, list: list, form: form, refresh: poll
     };
   }
   window.OfficeChat = { mount: mount, loadAgents: loadAgents, titles: titles, nameOf: nameOf, agents: function () { return agentList; } };
@@ -349,6 +366,8 @@
     document.addEventListener('visibilitychange', sync);
   }
 
+  window.OfficeChat.tabSync = tabSync; window.OfficeChat.el = el; window.OfficeChat.markdown = markdown;
+
   // team chat tab
   var tsec = document.getElementById('tab-chat'), th = null;
   tabSync(tsec, function () {
@@ -356,45 +375,4 @@
     loadAgents().catch(function () {}).then(function () { th.start(); });
   }, function () { if (th) th.stop(); });
 
-  // manager chat tab: the single control point (natural language, the manager runs the actions)
-  var msec = document.getElementById('tab-manager'), mh = null, ttimer = null;
-  var STATUS = { open: 'لسه', doing: 'شغالين', done: 'خلصت' };
-  // A failed PATCH/DELETE shows the server's reason instead of silently reloading the old list.
-  function taskDone(r, te) {
-    if (r && r.ok) { te.hidden = true; return loadTasks(); }
-    var p = r ? r.json().catch(function () { return {}; }) : Promise.resolve({});
-    p.then(function (j) { te.hidden = false; te.textContent = (j && (j.error || (j.errors || [])[0])) || (r ? 'التعديل ماتمش (' + r.status + ')' : 'مش قادر أوصل للسيرفر'); loadTasks(); });
-  }
-  function loadTasks() {
-    var box = document.getElementById('mgrTasks'); if (!box) return;
-    var te = document.getElementById('mgrTaskErr');
-    if (!te) { te = el('div', { id: 'mgrTaskErr', 'class': 'chat-err', role: 'alert' }); te.hidden = true; box.parentNode.insertBefore(te, box); }
-    fetch('/api/manager/tasks', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (l) {
-      box.textContent = '';
-      var open = l.filter(function (t) { return t.status !== 'done'; }).slice(-30).reverse();
-      if (!open.length) { box.append(el('div', { 'class': 'empty' }, 'مفيش مهام مفتوحة. اطلب من المدير يوزّع الشغل.')); return; }
-      open.forEach(function (t) {
-        var it = el('div', { 'class': 'task' });
-        it.append(el('strong', {}, nameOf(t.owner)), el('span', {}, ' ' + t.task + (t.project ? ' · ' + t.project : '') + (t.due ? ' · ' + t.due : '')));
-        var sel = el('select', { 'aria-label': 'حالة المهمة' });
-        Object.keys(STATUS).forEach(function (k) { var o = el('option', { value: k }, STATUS[k]); if (k === t.status) o.selected = true; sel.append(o); });
-        sel.onchange = function () {
-          fetch('/api/manager/tasks/' + encodeURIComponent(t.id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: sel.value }) })
-            .then(function (r) { return taskDone(r, te); }, function () { taskDone(null, te); });
-        };
-        it.append(sel);
-        var x = el('button', { 'class': 'task-del', type: 'button', title: 'حذف' }, '✕');
-        x.onclick = function () {
-          if (x.textContent === '✕') { x.textContent = 'تأكيد الحذف؟'; setTimeout(function () { x.textContent = '✕'; }, 3000); return; }
-          fetch('/api/manager/tasks/' + encodeURIComponent(t.id), { method: 'DELETE' }).then(function (r) { return taskDone(r, te); }, function () { taskDone(null, te); });
-        };
-        it.append(x); box.append(it);
-      });
-    }).catch(function () { box.textContent = 'تعذّر تحميل المهام.'; });
-  }
-  tabSync(msec, function () {
-    if (!mh) mh = mount(msec.querySelector('#mgrChat'), 'manager', { typingName: 'المدير', showSender: false, onMessages: loadTasks });
-    loadAgents().catch(function () {}).then(function () { mh.start(); loadTasks(); });
-    clearInterval(ttimer); ttimer = setInterval(loadTasks, 10000);
-  }, function () { if (mh) mh.stop(); clearInterval(ttimer); });
 })();
