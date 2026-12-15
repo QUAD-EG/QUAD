@@ -7,7 +7,7 @@
   var SHELL = ['database', 'backend', 'frontend', 'qa', 'devops'];
   var CLAUDE = ['haiku', 'sonnet'];
   var HTTP = ['openai', 'gemini', 'opencode', 'nvidia'];
-  var NAMES = { claude: 'Claude Code', openai: 'ChatGPT (OpenAI)', gemini: 'Google Gemini', opencode: 'OpenCode', nvidia: 'NVIDIA NIM' };
+  var NAMES = { claude: 'Claude Code', openai: 'ChatGPT (OpenAI)', gemini: 'Google Gemini', opencode: 'OpenCode', 'opencode-cli': 'OpenCode (CLI)', nvidia: 'NVIDIA NIM' };
   var HINT = { openai: 'sk-...', gemini: 'AIza...', opencode: 'مفتاح OpenCode', nvidia: 'nvapi-...' };
   var FB_SLOTS = 3;
   var st = { agents: {}, fallback: [], providers: {}, live: {}, working: {} }, rows = {}, fbRows = [], badges = {}, keyMsgs = {}, agMsg;
@@ -30,10 +30,12 @@
   function hasKey(p) { return !!(st.providers[p] && st.providers[p].hasKey); }
   function modelsFor(p) {
     if (p === 'claude') return CLAUDE;
+    if (p === 'opencode-cli') return st.live[p] && st.live[p].length ? st.live[p] : ['opencode/big-pickle'];
     var live = st.live[p] || [], pre = (st.providers[p] && st.providers[p].presets) || [];
     return live.length ? live : pre;
   }
   function loadLive(p) {
+    if (p === 'opencode-cli') return st.cli && st.cli.found ? api('GET', '/api/providers/cli/models').then(function (j) { st.live[p] = j && j.ok && Array.isArray(j.models) ? j.models : []; }).catch(function () { st.live[p] = []; }) : Promise.resolve();
     if (!hasKey(p)) { st.live[p] = []; return Promise.resolve(); }
     return api('GET', '/api/providers/models/' + p).then(function (j) { st.live[p] = j && j.ok && Array.isArray(j.models) ? j.models : []; }).catch(function () { st.live[p] = []; });
   }
@@ -42,7 +44,7 @@
     var prov = el('select'), preset = el('select'), custom = el('input');
     prov.setAttribute('aria-label', 'المزوّد - ' + label); preset.setAttribute('aria-label', 'الموديل - ' + label);
     if (withNone) { var n = el('option', null, '— مفيش —'); n.value = ''; prov.append(n); }
-    ['claude'].concat(HTTP).forEach(function (p) { var o = el('option', null, NAMES[p]); o.value = p; prov.append(o); });
+    ['claude'].concat(HTTP, ['opencode-cli']).forEach(function (p) { var o = el('option', null, NAMES[p]); o.value = p; prov.append(o); });
     custom.placeholder = 'اسم الموديل'; custom.maxLength = 80; custom.hidden = true; custom.setAttribute('aria-label', 'موديل مخصص - ' + label);
     var x = { prov: prov, preset: preset, custom: custom };
     var bT = el('button', 'pv-test', 'اختبار الموديل'); bT.type = 'button'; bT.hidden = true;
@@ -105,10 +107,28 @@
     box.append(head, krow, msg);
     return box;
   }
+  function cliCard() {
+    var box = el('div', 'pv-card'), head = el('div', 'pv-row'), badge = el('span', 'pv-badge');
+    badges['opencode-cli'] = badge; head.append(el('strong', null, 'OpenCode عن طريق CLI (من غير مفتاح)'), badge);
+    var note = el('p', 'pv-note', 'بيستخدم برنامج opencode المثبّت عندك وتسجيل دخولك أنت. لو مش مثبّت الموظف بيرجع لـ Claude (Haiku).');
+    var pin = el('input'); pin.placeholder = 'مسار opencode (اختياري)'; pin.maxLength = 400; pin.setAttribute('aria-label', 'مسار opencode');
+    var bDet = el('button', null, 'اكتشاف'), bTest = el('button', null, 'اختبار الاتصال'), bPath = el('button', null, 'حفظ المسار');
+    [bDet, bTest, bPath].forEach(function (b) { b.type = 'button'; });
+    var row = el('div', 'pv-row'); row.append(bDet, bTest, pin, bPath);
+    var msg = el('div', 'pv-msg'); msg.setAttribute('role', 'status'); keyMsgs['opencode-cli'] = msg;
+    function show(d) { st.cli = d; badge.textContent = d && d.found ? 'متلاقي' + (d.version ? ' (' + d.version + ')' : '') : 'مش متلاقي'; badge.className = 'pv-badge' + (d && d.found ? ' on' : ''); }
+    bDet.onclick = function () { say(msg, 'بيدوّر…'); api('GET', '/api/providers/cli').then(function (d) { show(d); say(msg, d.found ? 'لقيت opencode: ' + d.path : 'opencode مش مثبّت (npm i -g opencode-ai) أو اكتب مساره', !d.found); loadLive('opencode-cli').then(apply); }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); }); };
+    bTest.onclick = function () { say(msg, 'بيختبر…'); api('POST', '/api/providers/cli/test', {}).then(function (j) { if (j.found) show(j); say(msg, j.ok ? 'شغال ✓ ' + (j.version || '') + ' — ' + (j.models || []).length + ' موديل' + (j.warn ? ' (' + j.warn + ')' : '') : 'فشل: ' + (j.err || ''), !j.ok); if (j.ok) { st.live['opencode-cli'] = j.models || []; apply(); } }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); }); };
+    bPath.onclick = function () { api('POST', '/api/providers/cli/path', { path: pin.value.trim() }).then(function (j) { say(msg, j.ok ? 'اتحفظ المسار' : errText(j), !j.ok); if (j.ok) bDet.onclick(); }); };
+    box.append(head, note, row, msg);
+    bDet.onclick();
+    return box;
+  }
   function build() {
     sec.textContent = '';
     sec.append(el('h3', null, 'ربط مزوّدي الموديلات'), el('p', 'pv-note', 'المفاتيح بتتخزن مشفّرة على جهازك بس، ومش بتظهر تاني. من غير مفتاح الموظف بيرجع تلقائي لـ Claude (Haiku).'));
     HTTP.forEach(function (p) { sec.append(card(p)); });
+    sec.append(cliCard());
     var topBar = el('div', 'pv-row pv-savebar');
     agMsg = el('div', 'pv-msg'); agMsg.setAttribute('role', 'status');
     sec.append(el('h3', null, 'توزيع الموديلات على الموظفين'), topBar);

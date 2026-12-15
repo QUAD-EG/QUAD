@@ -15,3 +15,6 @@
 
 ## ملاحظة
 عناوين الـ API: OpenAI و Gemini (واجهة OpenAI-compatible) و OpenCode حسب توثيقهم الحالي؛ لو مزوّد غيّر العنوان يظهر ده في «اختبار الاتصال» بخطأ HTTP واضح.
+
+## OpenCode via CLI (no key)
+Provider id `opencode-cli` (office/opencode-cli.js). Uses the user's installed `opencode` (PATH, `%APPDATA%\npm\opencode.cmd`, `~/.opencode/bin`, or a path saved in the Models tab) and their own opencode login. `opencode models` fills the model list; `opencode run --model <p/m>` gets the prompt on stdin, in an empty scratch folder. Text-only like the HTTP providers: files only come back through the `quad-files` block + guard; shell roles and finance never go to it. CLI missing -> fallback list -> Claude Haiku. Runs go through monitoredRun, so the live monitor and breaker see them. Exact `opencode run` stdin behaviour is unverified live (tested with a stub).

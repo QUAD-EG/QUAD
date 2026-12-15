@@ -8,7 +8,7 @@ const https = require('https');
 const { URL } = require('url');
 const { createTokenStore, LEGACY_MESSAGE } = require('./tokenstore.js');
 
-const VALID_PROVIDERS = ['claude', 'nvidia', 'openai', 'gemini', 'opencode'];
+const VALID_PROVIDERS = ['claude', 'nvidia', 'openai', 'gemini', 'opencode', 'opencode-cli'];
 // Model providers reachable over HTTPS with a Bearer key (OpenAI-style chat/completions). Keys live only in the token store, never in the repo.
 // The model ids in `presets` are only suggestions: the Models tab loads the live list from each provider with the user's key.
 const HTTP_PROVIDERS = {
@@ -50,7 +50,7 @@ function maskKey(k) {
   return (k.startsWith('nvapi-') ? 'nvapi-' : '') + '••••' + tail;
 }
 
-function createProviders({ dataDir, platform = process.platform, exec, endpoint = NVIDIA_ENDPOINT, endpoints = {}, lib = null } = {}) {
+function createProviders({ dataDir, platform = process.platform, exec, endpoint = NVIDIA_ENDPOINT, endpoints = {}, lib = null, cliAvailable = () => false } = {}) {
   if (!dataDir) throw new Error('dataDir required');
   const agentsFile = path.join(dataDir, 'agent-providers.json');
   // Production is https only. A different endpoint/lib is injected by tests (local mock server) and never by server.js.
@@ -133,7 +133,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   }
 
   // The route for one employee. A provider without a key is skipped: the fallback list is walked, the last resort is Claude on the default model (Haiku).
-  const usable = (e) => e && (e.provider === 'claude' ? CLAUDE_MODELS.includes(e.model) : HTTP_IDS.includes(e.provider) && !!readKey(e.provider));
+  const usable = (e) => e && (e.provider === 'claude' ? CLAUDE_MODELS.includes(e.model) : e.provider === 'opencode-cli' ? !!cliAvailable() : HTTP_IDS.includes(e.provider) && !!readKey(e.provider));
   function getForAgent(role, defaultModel = 'haiku') {
     const a = ROLE_RE.test(String(role)) ? loadAgents()[role] : null;
     if (usable(a)) return { provider: a.provider, model: a.model };
@@ -169,7 +169,7 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
   function status() {
     const k = readKey('nvidia'); const prov = {};
     for (const id of HTTP_IDS) { const kk = readKey(id); prov[id] = { label: HTTP_PROVIDERS[id].label, hasKey: !!kk, maskedKey: maskKey(kk), presets: HTTP_PROVIDERS[id].presets.slice(), ...(!kk && reg[id].store.legacy() ? { reenter: LEGACY_MESSAGE } : {}) }; }
-    return { hasNvidiaKey: !!k, maskedKey: maskKey(k), agents: loadAgents(), fallback: loadFallback(), providers: prov, ...(!k && reg.nvidia.store.legacy() ? { reenter: LEGACY_MESSAGE } : {}) };
+    return { cliAvailable: !!cliAvailable(), hasNvidiaKey: !!k, maskedKey: maskKey(k), agents: loadAgents(), fallback: loadFallback(), providers: prov, ...(!k && reg.nvidia.store.legacy() ? { reenter: LEGACY_MESSAGE } : {}) };
   }
 
   // One chat completion. The key never appears in the result: errors are redacted.

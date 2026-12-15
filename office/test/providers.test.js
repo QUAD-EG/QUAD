@@ -26,7 +26,7 @@ function mock(handler) {
 const withMock = (dir, m) => createProviders({ dataDir: dir, endpoint: m.endpoint, lib: http });
 
 test('exports and https-only endpoint', () => {
-  assert.deepEqual(VALID_PROVIDERS, ['claude', 'nvidia', 'openai', 'gemini', 'opencode']);
+  assert.deepEqual(VALID_PROVIDERS, ['claude', 'nvidia', 'openai', 'gemini', 'opencode', 'opencode-cli']);
   assert.equal(NVIDIA_PRESETS.length, 2);
   assert.ok(!NVIDIA_PRESETS.some((m) => /llama-3\.3-70b|qwen2\.5-coder/.test(m)), 'EOL presets removed');
   assert.throws(() => createProviders({ dataDir: tmp(), endpoint: 'http://integrate.api.nvidia.com/x' }), /https/);
