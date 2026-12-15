@@ -80,9 +80,9 @@ test('employee chat: live lines, snapshot on connect, stop, tokens, steering, br
   await req(port, 'POST', '/api/monitor/backend/limits', { maxDailyTokens: 10, maxDailyUsd: 5 });
   await req(port, 'POST', '/api/chat/backend', { text: 'after cap' });
   await until(async () => /الميزانية/.test(JSON.stringify((await req(port, 'GET', '/api/chat/backend')).json)) || /الميزانية/.test(JSON.stringify((await req(port, 'GET', '/api/chat/backend/status')).json)));
-  // manager chat is monitored too
-  await req(port, 'POST', '/api/chat/manager', { text: 'hi manager' });
-  await until(async () => { const m = await agent(port, 'manager'); return m && m.status === 'done'; });
+  // the coordinator chat (/api/chat/coordinator, alias /api/chat/manager) is monitored too, under its own role
+  await req(port, 'POST', '/api/chat/coordinator', { text: 'hi coordinator' });
+  await until(async () => { const m = await agent(port, 'coordinator'); return m && m.status === 'done'; });
   // stop-after-step blocks the next employee run (qa), breaker trips after 3 real failures
   for (let i = 0; i < 3; i++) { await req(port, 'POST', '/api/chat/qa', { text: 'FAILRUN ' + i }); await until(async () => (await agent(port, 'qa')).breaker.failures >= i + 1); }
   assert.strictEqual((await agent(port, 'qa')).breaker.circuitOpen, true);

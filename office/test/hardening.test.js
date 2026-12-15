@@ -7,7 +7,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
-const { createManager } = require('../manager.js');
+const { createBriefs } = require('../briefs.js');
 const { createTokenStore } = require('../tokenstore.js');
 
 const SRC = path.join(__dirname, '..');
@@ -55,7 +55,7 @@ test('project file API rejects symlinks escaping the project; security headers p
 
 function mgrSetup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-atom-'));
-  const mgr = createManager({ DATA: path.join(root, 'data'), PROJECTS: path.join(root, 'projects'), iso: () => 't', runOnce: async () => ({ ok: false }), agentIds: () => [], agentInfo: () => [], chatRead: () => [], chatAppend() {}, say() {}, projectList: () => [] });
+  const mgr = createBriefs({ DATA: path.join(root, 'data'), PROJECTS: path.join(root, 'projects'), iso: () => 't' });
   return { mgr, root };
 }
 test('createProject writes atomically: a failing rename leaves no partial files', () => {

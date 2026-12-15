@@ -10,7 +10,7 @@ const http = require('http');
 const { spawn } = require('child_process');
 const { createPipeline } = require('../pipeline.js');
 const { createBridge } = require('../paperclip-bridge.js');
-const { FORBIDDEN_RE } = require('../manager.js');
+const { FORBIDDEN_RE } = require('../briefs.js');
 
 const rj = (f) => JSON.parse(fs.readFileSync(f, 'utf-8'));
 let clock = 0;

@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createPipeline, MAX_TOTAL_LOOPS } = require('../pipeline.js');
-const { FORBIDDEN_RE } = require('../manager.js');
+const { FORBIDDEN_RE } = require('../briefs.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'quad-pl-'));
 const rj = (f) => JSON.parse(fs.readFileSync(f, 'utf-8'));

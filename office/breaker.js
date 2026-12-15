@@ -1,6 +1,8 @@
 'use strict';
 // Circuit breaker + per-agent daily token/USD caps (Node stdlib only). State lives in one JSON file written atomically.
 // beforeRun(role) -> {allowed} | {allowed:false, reason:'circuit_open'|'budget_exceeded'}; daily counters reset at UTC midnight.
+// Limits per agent (maxErrorsInWindow, maxDailyTokens, maxDailyUsd) override the defaults and persist in the same file (office/data/limits.json).
+// An open circuit stays open (the agent is paused) until the owner resets it; reset(role, {usage:true}) also clears today's spend.
 const fs = require('fs');
 const path = require('path');
 
@@ -31,7 +33,8 @@ function createBreaker({ file, now = () => Date.now(), notify = () => {} } = {})
     if (u.day !== d) { u.day = d; u.tokens = 0; u.usd = 0; }
     return u;
   }
-  const limitsOf = (role) => { const s = load(), a = s.agents[role] || {}; return { maxDailyTokens: a.maxDailyTokens != null ? a.maxDailyTokens : s.defaults.maxDailyTokens, maxDailyUsd: a.maxDailyUsd != null ? a.maxDailyUsd : s.defaults.maxDailyUsd, maxErrorsInWindow: s.defaults.maxErrorsInWindow, windowMs: s.defaults.windowMs }; };
+  const pick = (a, d, k) => (a[k] != null ? a[k] : d[k]);
+  const limitsOf = (role) => { const s = load(), a = s.agents[role] || {}, d = s.defaults; return { maxDailyTokens: pick(a, d, 'maxDailyTokens'), maxDailyUsd: pick(a, d, 'maxDailyUsd'), maxErrorsInWindow: pick(a, d, 'maxErrorsInWindow'), windowMs: d.windowMs }; };
 
   function beforeRun(role) {
     const u = usage(role), a = load().agents[role] || {}, l = limitsOf(role);
@@ -55,14 +58,22 @@ function createBreaker({ file, now = () => Date.now(), notify = () => {} } = {})
     if (tripped) { try { notify({ event: 'fail', projectId: '-', stage: role, agent: role, reason: `قاطع التكلفة اتفتح للموظف ${role} بعد ${u.failures.length} أخطاء. الشغل متوقف لحد ما تعيد الضبط.` }); } catch { /* best effort */ } }
     return { tripped };
   }
-  function reset(role) { const u = usage(role); u.circuitOpen = false; u.openedAt = null; u.failures = []; u.lastError = ''; const a = load().agents[role]; if (a) delete a.pausedUntil; save(); return true; }
-  function setLimits(role, { maxDailyTokens, maxDailyUsd } = {}) {
+  function reset(role, { usage: clearUsage = false } = {}) {
+    const u = usage(role); u.circuitOpen = false; u.openedAt = null; u.failures = []; u.lastError = '';
+    if (clearUsage === true) { u.tokens = 0; u.usd = 0; }
+    const a = load().agents[role]; if (a) delete a.pausedUntil; save(); return true;
+  }
+  // Only valid numbers are stored (others ignored); returns the effective limits.
+  function setLimits(role, { maxDailyTokens, maxDailyUsd, maxErrorsInWindow } = {}) {
     const s = load(), a = s.agents[role] || (s.agents[role] = {});
-    const t = num(maxDailyTokens, 0, 1e10), usd = num(maxDailyUsd, 0, 1e6);
-    if (t !== undefined) a.maxDailyTokens = t; if (usd !== undefined) a.maxDailyUsd = usd;
+    const t = num(maxDailyTokens, 0, 1e10), usd = num(maxDailyUsd, 0, 1e6), e = Number.isInteger(maxErrorsInWindow) ? num(maxErrorsInWindow, 1, 100) : undefined;
+    if (t !== undefined) a.maxDailyTokens = t; if (usd !== undefined) a.maxDailyUsd = usd; if (e !== undefined) a.maxErrorsInWindow = e;
     save(); return limitsOf(role);
   }
-  function status(role) { const u = usage(role), l = limitsOf(role); return { circuitOpen: !!u.circuitOpen, failures: u.failures.length, lastError: u.lastError || '', tokensToday: u.tokens, usdToday: u.usd, maxDailyTokens: l.maxDailyTokens, maxDailyUsd: l.maxDailyUsd }; }
+  function status(role) {
+    const u = usage(role), l = limitsOf(role), b = beforeRun(role);
+    return { circuitOpen: !!u.circuitOpen, paused: !b.allowed, reason: b.allowed ? null : b.reason, failures: u.failures.length, lastError: u.lastError || '', tokensToday: u.tokens, usdToday: u.usd, maxDailyTokens: l.maxDailyTokens, maxDailyUsd: l.maxDailyUsd, maxErrorsInWindow: l.maxErrorsInWindow };
+  }
   return { beforeRun, recordSuccess, recordFailure, reset, setLimits, status, limitsOf, DEFAULTS };
 }
 module.exports = { createBreaker, DEFAULTS };

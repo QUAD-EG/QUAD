@@ -110,6 +110,22 @@ function createHive({ ROOT, now = () => new Date().toISOString(), emit = () => {
     return t;
   }
 
+  function updateTask(id, patch) {
+    const all = listTasks(), t = all.find((x) => x.id === id);
+    if (!t) throw new Error('unknown task');
+    if (patch && patch.assigneeId !== undefined) { if (patch.assigneeId !== null && !exists(patch.assigneeId)) throw new Error('unknown assignee'); t.assigneeId = patch.assigneeId; }
+    if (patch && typeof patch.result === 'string') t.result = patch.result.slice(0, 4000);
+    t.updatedAt = now(); atomicWrite(TASKS, JSON.stringify(all, null, 2) + '\n');
+    return t;
+  }
+  function removeTask(id) {
+    const all = listTasks();
+    if (!all.some((x) => x.id === id)) throw new Error('unknown task');
+    atomicWrite(TASKS, JSON.stringify(all.filter((x) => x.id !== id), null, 2) + '\n');
+    safeEmit('hive_task', logEvent({ type: 'task_removed', taskId: id }));
+    return true;
+  }
+
   // ---- blackboard ----
   function appendBlackboard(from, text) {
     fs.mkdirSync(DIR, { recursive: true });
@@ -118,6 +134,6 @@ function createHive({ ROOT, now = () => new Date().toISOString(), emit = () => {
   }
   const blackboard = () => { try { return fs.readFileSync(BOARD, 'utf-8'); } catch { return ''; } };
 
-  return { DIR, STATUSES, idOk, ensureAgent, exists, send, deliver, inbox, logEvent, events, listTasks, createTask, setTaskStatus, appendBlackboard, blackboard };
+  return { DIR, STATUSES, idOk, ensureAgent, exists, send, deliver, inbox, logEvent, events, listTasks, createTask, setTaskStatus, updateTask, removeTask, appendBlackboard, blackboard };
 }
 module.exports = { createHive, idOk, STATUSES, atomicWrite };
