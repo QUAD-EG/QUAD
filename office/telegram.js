@@ -17,7 +17,10 @@ const MAX_RESP = 1024 * 1024;
 const TIMEOUT_MS = 5000;
 
 function maskToken(t) { return t ? t.split(':')[0].slice(0, 3) + '••••' + t.slice(-4) : ''; }
-const clean = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+// Never let internal pricing or credentials reach a chat: redact bot tokens, key-like strings, and any text near min_price / pricing-internal.
+const SECRET_RES = [/\d{5,15}:[A-Za-z0-9_-]{20,100}/g, /\b(?:sk|nvapi|ghp|gho|github_pat|xox[bp]|AIza)[-_A-Za-z0-9]{12,}/g, /min_price\s*["':=]*\s*[\d.,]+/gi, /pricing-internal(?:\.json)?/gi, /\bmin_price\b/gi, /\b(?:floor|cost)_(?:price|egp|usd)\s*["':=]*\s*[\d.,]+/gi];
+const redact = (s) => SECRET_RES.reduce((a, re) => a.replace(re, '[محجوب]'), String(s == null ? '' : s));
+const clean = (s, n) => redact(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, n);
 
 function createTelegram({ dataDir, platform = process.platform, exec, allowPlainFallback = false, opts = {} } = {}) {
   if (!dataDir) throw new Error('dataDir required');
@@ -110,8 +113,8 @@ function createTelegram({ dataDir, platform = process.platform, exec, allowPlain
 
   function format(e) {
     const proj = clean(e.projectId, 20), title = clean(e.title, 80), stage = clean(e.stage, 40), agent = clean(e.agent, 40), reason = clean(e.reason, 300);
-    const head = { approval: '🟡 محتاج موافقتك', fail: '🔴 المشروع فشل', done: '✅ المشروع خلص' }[e.event] || 'إشعار';
-    return [head + ' - ' + proj + (title ? ' (' + title + ')' : ''), stage ? 'المرحلة: ' + stage + (agent && agent !== stage ? ' / ' + agent : '') : '', reason, e.event === 'approval' ? 'افتح "في انتظارك" في المكتب.' : ''].filter(Boolean).join('\n');
+    const head = e.kind === 'task' ? { done: '✅ مهمة خلصت', fail: '🔴 مهمة فشلت', approval: '🟡 محتاج موافقتك' }[e.event] : { approval: '🟡 محتاج موافقتك', fail: '🔴 المشروع فشل', done: '✅ المشروع خلص' }[e.event] || 'إشعار';
+    return [head + (proj ? ' - ' + proj : '') + (title ? ' (' + title + ')' : ''), stage ? 'المرحلة: ' + stage + (agent && agent !== stage ? ' / ' + agent : '') : '', reason, e.event === 'approval' ? 'افتح "في انتظارك" في المكتب.' : ''].filter(Boolean).join('\n');
   }
 
   // Fire-and-forget: never throws, never blocks the pipeline.
@@ -126,4 +129,4 @@ function createTelegram({ dataDir, platform = process.platform, exec, allowPlain
 
   return { status, configure, deleteToken, send, notifyEvent, format };
 }
-module.exports = { createTelegram, TOKEN_RE, CHAT_RE, maskToken };
+module.exports = { createTelegram, redact, TOKEN_RE, CHAT_RE, maskToken };
