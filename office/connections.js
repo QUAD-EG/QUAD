@@ -24,7 +24,8 @@ function cleanUrl(u) {
   return url.toString();
 }
 
-function createConnections({ dataDir }) {
+// agentIds(): hired roster agent ids (office/roster.js); a connection may be ticked for them as well as for the 15 preset roles.
+function createConnections({ dataDir, agentIds = () => [] }) {
   if (!dataDir) throw new Error('dataDir required');
   const file = path.join(dataDir, 'connections.json');
   const tokenStore = (id) => createTokenStore({ file: path.join(dataDir, 'conn-' + id + '.token') });
@@ -45,8 +46,11 @@ function createConnections({ dataDir }) {
     const kind = existing ? existing.kind : d.kind;
     if (!KINDS.includes(kind)) errs.push('النوع غير معروف');
     const note = String(d.note || '').trim().slice(0, 300);
-    const roles = Array.isArray(d.roles) ? [...new Set(d.roles.map(String))] : [];
-    if (roles.some((r) => !ROLES.includes(r))) errs.push('موظف غير معروف');
+    const hired = (() => { try { return (agentIds() || []).filter((x) => typeof x === 'string' && x !== 'coordinator'); } catch { return []; } })();
+    const known = (r) => ROLES.includes(r) || hired.includes(r);
+    // a hired agent that was fired since: its old tick is dropped quietly instead of blocking every later edit
+    const roles = (Array.isArray(d.roles) ? [...new Set(d.roles.map(String))] : []).filter((r) => known(r) || !(existing && (existing.roles || []).includes(r)));
+    if (roles.some((r) => !known(r))) errs.push('موظف غير معروف');
     const out = { name, kind, note, roles, enabled: d.enabled === undefined ? (existing ? existing.enabled : true) : !!d.enabled };
     if (kind === 'mcp-npx') {
       out.pkg = String(d.pkg || '').trim();
@@ -125,6 +129,7 @@ function createConnections({ dataDir }) {
   // role -> [names] for the permissions table in the UI
   function permissions() {
     const out = {}; for (const r of ROLES) out[r] = [];
+    try { for (const id of agentIds() || []) if (typeof id === 'string' && id !== 'coordinator' && !out[id]) out[id] = []; } catch { /* roster unavailable */ }
     for (const c of load()) if (c.enabled) for (const r of c.roles || []) if (out[r]) out[r].push(c.name);
     return out;
   }

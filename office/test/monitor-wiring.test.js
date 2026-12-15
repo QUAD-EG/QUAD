@@ -96,5 +96,6 @@ test('pipeline stage registers in the monitor and the breaker meters it', async 
   assert.strictEqual(r.status, 200, r.body);
   const a = await until(async () => { const x = await agent(port, 'intake'); return x && x.last && x.last.status !== 'running' && x; });
   assert.ok(a.last.projectId, 'stage run carries the project'); assert.ok(a.breaker.tokensToday > 0, 'tokens metered for the stage');
-  assert.ok((await req(port, 'GET', '/api/monitor/intake/lines')).json.lines.some((l) => /stub line one/.test(l.text)), 'live lines recorded for the stage');
+  // lines are flushed asynchronously after the run ends; wait instead of racing (CI ubuntu flake)
+  assert.ok(await until(async () => (await req(port, 'GET', '/api/monitor/intake/lines')).json.lines.some((l) => /stub line one/.test(l.text)), 5000), 'live lines recorded for the stage');
 });
