@@ -439,3 +439,6 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .mon-hit{background:var(--fld);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}.mon-hit p{margin:6px 0}
 .mon-msg{color:var(--t2)}.mon-o3{margin-inline-start:6px}
 .mon-chip{display:block;color:var(--t2);margin-top:2px}
+#tab-providers .pv-seg{display:inline-flex;border:1px solid #6b7280;border-radius:8px;overflow:hidden}
+#tab-providers .pv-seg button{border:0;border-radius:0;padding:4px 14px;background:transparent;cursor:pointer;font-weight:600}
+#tab-providers .pv-seg button.on{background:#2563eb;color:#fff}
