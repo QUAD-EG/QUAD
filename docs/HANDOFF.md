@@ -145,3 +145,11 @@ Done: `COMPANY.md`, `.paperclip.yaml`, `AGENTS.md` (PR 59), `office/paperclip-br
 ## Project board + model hub (2026-12-14)
 - PR 84: `office/board.js` (speech-act handoff header act/hops/needs_human, hop-cap/refuse escalation to the owner agent, `board.md` written only by the office, per-employee `memory.md`), Flow tab (`/api/flow`, offline SVG `static/flow.js`), `docs/MANAGEMENT-FLOW.md`. Reference munder-difflin is MIT; nothing reused.
 - Model hub: `office/providers.js` HTTP providers nvidia/openai/gemini/opencode (own key file each, token store), `fallback` order in `agent-providers.json`, a provider without a key routes to the next fallback then Claude Haiku (changed from "error"). `docs/MODEL-HUB.md`.
+
+## Munder-style architecture (2026-12-15, PRs 92-96)
+- Only `.claude/agents/coordinator.md` exists (Read/Glob/Grep); the 15 old roles are hiring presets in `templates/roles/` (pipeline falls back there). Coordinator never executes work (`guard.js` exit 2 on Write/Edit/Bash/PowerShell when `QUAD_AGENT_ROLE=coordinator`).
+- `office/roster.js` (`office/data/roster.json`) hire/update/fire; 3D office shows only roster agents. `office/hive.js`: `hive/<id>/{inbox,outbox,memory.md}`, `hive/tasks.json`, `blackboard.md`, `events.jsonl`, SSE `hive_msg`.
+- `office/coordinator.js` replaced manager.js/replyqueue/meetings (`/api/chat/coordinator`, `/api/chat/manager` alias; meetings return 410). Only actions: hire_agent, assign_skill, assign_tool, create_task, dispatch_task (never to coordinator), ask_owner. Projects start only from the Projects tab; typed gate words still work. Persistent sessions in `office/data/sessions.json` (`--resume`).
+- Skills search/assign, per-agent MCP (`office/data/mcp-<id>.json`, figma token encrypted), shared memory search (secrets excluded), breaker limits (`office/data/limits.json`), Telegram (redacted), preview/export.
+- UI: coordinator chat with Ask Me cards, Focus Mode (`focus.js`), drawers (`drawers.js`), safe `GET /api/file-preview`. No innerHTML anywhere in `office/static`. Tests: `office/test/munder-arch.test.js`.
+- Never run against the real `claude` CLI in tests (stub only): verify `--resume` and mic/voice on the laptop.
