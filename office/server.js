@@ -566,7 +566,8 @@ function agentModel(role) {
 }
 
 // Per-agent provider (Claude Code or NVIDIA NIM). NVIDIA has no local tools: it gets the project text inlined and may return files in a ```quad-files block.
-const providers = require('./providers.js').createProviders({ dataDir: DATA });
+const opencodeCli = require('./opencode-cli.js').createOpencodeCli({ dataDir: DATA, childEnv: () => childEnv() });
+const providers = require('./providers.js').createProviders({ dataDir: DATA, cliAvailable: () => opencodeCli.available() });
 const telegram = require('./telegram.js').createTelegram({ dataDir: DATA });
 const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS });
 const deliver = require('./deliver.js');
@@ -578,7 +579,7 @@ const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA, custom: co
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 // Text-only providers (NVIDIA, OpenAI, Gemini, OpenCode): no tools, files come back as a fenced quad-files block applied through the same guard.
-const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode' };
+const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode', 'opencode-cli': 'OpenCode CLI' };
 async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
   if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
   // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
@@ -587,7 +588,10 @@ async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeo
   const system = 'You are a QUAD company employee. You have no tools and cannot read files; everything you need is in the message.'
     + (write ? ' To create or change files, end your answer with ONE fenced block ```quad-files containing JSON {"files":[{"path":"relative/path","content":"..."}]}; paths are relative to the working folder and only your own folders are accepted.' : '')
     + ' Reply in the language the task asks for.';
-  const r = await providers.callHttp(provider, { model, system, prompt: prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : ''), timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
+  const full = prompt + (ctx ? '\n\n--- FILES YOU CAN SEE (read-only copy) ---\n' + ctx : '');
+  // OpenCode CLI runs in an empty scratch folder (never the project) with the user's own opencode login; files still only come back through applyFiles.
+  const r = provider === 'opencode-cli' ? await opencodeCli.run({ model, system, prompt: full, timeoutMs, onDelta, signal })
+    : await providers.callHttp(provider, { model, system, prompt: full, timeoutMs: Math.min(timeoutMs || 120000, 600000), maxTokens: write ? 8192 : 4096, onDelta, signal });
   if (r.stopped) return r.text ? { ok: true, text: r.text, stopped: true } : { ok: false, err: 'stopped', stopped: true };
   if (!r.ok) return { ok: false, err: (HTTP_LABEL[provider] || provider) + ': ' + r.err };
   if (write && guard) applyFiles(r.text, cwd, guard.write || [], { allowSecretName: false, deny: guard.deny || [] });
@@ -1046,6 +1050,10 @@ function handle(req, res) {
     { const mm = /^\/api\/providers\/models\/([a-z]{3,12})$/.exec(urlPath);
       if (mm && method === 'GET') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchModels(mm[1]).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); } }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
+    if (urlPath === '/api/providers/cli' && method === 'GET') return opencodeCli.detect(true).then((d) => out(200, d));
+    if (urlPath === '/api/providers/cli/models' && method === 'GET') return opencodeCli.models(true).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err }));
+    if (urlPath === '/api/providers/cli/test' && method === 'POST') return readBody(req, res, async (d) => out(200, await opencodeCli.test({ model: d && typeof d.model === 'string' ? d.model : undefined })));
+    if (urlPath === '/api/providers/cli/path' && method === 'POST') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return readBody(req, res, (d) => { const r = opencodeCli.setPath(d && d.path); out(r.ok ? 200 : 400, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }); }
     if (method === 'POST' && urlPath === '/api/providers/agents') return readBody(req, res, (d) => {
       const r = providers.setAgents(d && d.agents, d && d.fallback);
       return r.ok ? out(200, { ok: true, agents: r.agents, fallback: r.fallback }) : out(400, { ok: false, errors: r.errors });
@@ -1058,7 +1066,7 @@ function handle(req, res) {
       return out(200, body);
     });
     if (method === 'DELETE' && urlPath === '/api/providers/nvidia-key') { const r = providers.deleteKey(); return out(r.ok ? 200 : 500, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }
-    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, await providers.testHttp(d && typeof d.provider === 'string' ? d.provider : 'nvidia', { model: d && d.model })));
+    if (method === 'POST' && urlPath === '/api/providers/test') return readBody(req, res, async (d) => out(200, d && d.provider === 'opencode-cli' ? await opencodeCli.test({ model: typeof d.model === 'string' ? d.model : undefined }) : await providers.testHttp(d && typeof d.provider === 'string' ? d.provider : 'nvidia', { model: d && d.model })));
     { const km = /^\/api\/providers\/key\/([a-z]{3,12})$/.exec(urlPath);
       if (km && method === 'POST') return readBody(req, res, async (d) => {
         const r = providers.setProviderKey(km[1], d && d.apiKey);
