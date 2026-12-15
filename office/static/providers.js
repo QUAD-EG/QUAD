@@ -104,12 +104,21 @@
       api('POST', '/api/providers/test', { provider: p }).then(function (j) { say(msg, j.ok ? testText(j, '', p) : 'فشل: ' + (j.err || errText(j)), !j.ok); load(); }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); });
     };
     bDel.onclick = function () { api('DELETE', '/api/providers/key/' + p).then(function (j) { say(msg, j.ok ? 'اتحذف المفتاح' : errText(j), !j.ok); load(); }); };
-    box.append(head, krow, msg);
+    var keyPane = el('div'); keyPane.append(krow, msg);
+    if (p !== 'opencode') { box.append(head, keyPane); return box; }
+    // OpenCode: one card, a clear mode switch (key / CLI) right beside the name.
+    var seg = el('div', 'pv-seg'), bKey = el('button', null, 'مفتاح'), bCli = el('button', null, 'CLI');
+    bKey.type = 'button'; bCli.type = 'button'; bKey.dataset.mode = 'key'; bCli.dataset.mode = 'cli'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'طريقة تشغيل OpenCode');
+    seg.append(bKey, bCli); head.append(seg);
+    var cliPane = cliPanel();
+    function mode(m) { keyPane.hidden = m !== 'key'; cliPane.hidden = m !== 'cli'; bKey.className = m === 'key' ? 'on' : ''; bCli.className = m === 'cli' ? 'on' : ''; bKey.setAttribute('aria-pressed', m === 'key'); bCli.setAttribute('aria-pressed', m === 'cli'); }
+    bKey.onclick = function () { mode('key'); }; bCli.onclick = function () { mode('cli'); };
+    box.append(head, keyPane, cliPane); mode('cli');
     return box;
   }
-  function cliCard() {
-    var box = el('div', 'pv-card'), head = el('div', 'pv-row'), badge = el('span', 'pv-badge');
-    badges['opencode-cli'] = badge; head.append(el('strong', null, 'OpenCode عن طريق CLI (من غير مفتاح)'), badge);
+  function cliPanel() {
+    var box = el('div'), head = el('div', 'pv-row'), badge = el('span', 'pv-badge');
+    badges['opencode-cli'] = badge; head.append(el('strong', null, 'وضع CLI (من غير مفتاح)'), badge);
     var note = el('p', 'pv-note', 'بيستخدم برنامج opencode المثبّت عندك وتسجيل دخولك أنت. لو مش مثبّت الموظف بيرجع لـ Claude (Haiku).');
     var pin = el('input'); pin.placeholder = 'مسار opencode (اختياري)'; pin.maxLength = 400; pin.setAttribute('aria-label', 'مسار opencode');
     var bDet = el('button', null, 'اكتشاف'), bTest = el('button', null, 'اختبار الاتصال'), bPath = el('button', null, 'حفظ المسار');
@@ -128,7 +137,6 @@
     sec.textContent = '';
     sec.append(el('h3', null, 'ربط مزوّدي الموديلات'), el('p', 'pv-note', 'المفاتيح بتتخزن مشفّرة على جهازك بس، ومش بتظهر تاني. من غير مفتاح الموظف بيرجع تلقائي لـ Claude (Haiku).'));
     HTTP.forEach(function (p) { sec.append(card(p)); });
-    sec.append(cliCard());
     var topBar = el('div', 'pv-row pv-savebar');
     agMsg = el('div', 'pv-msg'); agMsg.setAttribute('role', 'status');
     sec.append(el('h3', null, 'توزيع الموديلات على الموظفين'), topBar);
