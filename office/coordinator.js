@@ -321,6 +321,7 @@ function createCoordinator(deps) {
       try { if (deps.onTaskDone) deps.onTaskDone(task, id); } catch { /* best effort */ }
     } else {
       try { hive.setTaskStatus(task.id, 'blocked'); } catch { /* removed */ }
+      if (!r.stopped) { try { if (deps.onTaskFail) deps.onTaskFail(task, id, String(r.err || '')); } catch { /* best effort */ } }
       chatAppend('manager', 'system', r.stopped ? `■ ${name} اتوقف في المهمة ${task.id}` : `✖ ${name} ما خلّصش المهمة ${task.id}: ${String(r.err || '').slice(0, 300)}`);
     }
     return r;

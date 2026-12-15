@@ -794,6 +794,9 @@ const coordinator = require('./coordinator.js').createCoordinator({
   beforeRun: (id) => breaker.beforeRun(id), routeOf: (id) => routeFor(id, agentModel(id)).provider, stopAgent: (id) => monitor.stop(id), parseDecision: (t) => require('./pipeline.js').parseDecision(t),
   push: (ch, ev, d) => ssePush(ch, ev, d), onChange: (ch) => sseNotify(ch), log: (m) => logClaude(m), available: () => Boolean(findClaude()),
   actionsFilter: (cb) => require('./streamparse.js').createActionsFilter(cb),
+  onAsk: (c) => telegram.notifyEvent({ event: 'approval', kind: 'task', title: c.question, agent: c.from, reason: c.context }),
+  onTaskDone: (t, id) => telegram.notifyEvent({ event: 'done', kind: 'task', title: t && t.title, agent: id }),
+  onTaskFail: (t, id, err) => telegram.notifyEvent({ event: 'fail', kind: 'task', title: t && t.title, agent: id, reason: err }),
 });
 // Self-improve (monitoring officer fixes agents/skills/office code in a scratch copy; server/guard changes wait for the owner).
 const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentModel, say, childEnv, untrusted: require('./pipeline.js').untrusted,
