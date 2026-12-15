@@ -120,17 +120,49 @@
     var box = el('div'), head = el('div', 'pv-row'), badge = el('span', 'pv-badge');
     badges['opencode-cli'] = badge; head.append(el('strong', null, 'وضع CLI (من غير مفتاح)'), badge);
     var note = el('p', 'pv-note', 'بيستخدم برنامج opencode المثبّت عندك وتسجيل دخولك أنت. لو مش مثبّت الموظف بيرجع لـ Claude (Haiku).');
-    var pin = el('input'); pin.placeholder = 'مسار opencode (اختياري)'; pin.maxLength = 400; pin.setAttribute('aria-label', 'مسار opencode');
-    var bDet = el('button', null, 'اكتشاف'), bTest = el('button', null, 'اختبار الاتصال'), bPath = el('button', null, 'حفظ المسار');
-    [bDet, bTest, bPath].forEach(function (b) { b.type = 'button'; });
-    var row = el('div', 'pv-row'); row.append(bDet, bTest, pin, bPath);
+    var pin = el('input'); pin.placeholder = 'مسار opencode (اختياري، مش لازم)'; pin.maxLength = 400; pin.setAttribute('aria-label', 'مسار opencode');
+    var bDet = el('button', null, 'ابحث تاني'), bTest = el('button', null, 'اختبار الاتصال'), bPath = el('button', null, 'حفظ المسار'), bInst = el('button', null, 'تثبيت OpenCode');
+    [bDet, bTest, bPath, bInst].forEach(function (b) { b.type = 'button'; });
+    bDet.dataset.act = 'search'; bInst.dataset.act = 'install';
+    var row = el('div', 'pv-row'); row.append(bDet, bTest, bInst);
+    var row2 = el('div', 'pv-row'); row2.append(pin, bPath);
     var msg = el('div', 'pv-msg'); msg.setAttribute('role', 'status'); keyMsgs['opencode-cli'] = msg;
-    function show(d) { st.cli = d; badge.textContent = d && d.found ? 'متلاقي' + (d.version ? ' (' + d.version + ')' : '') : 'مش متلاقي'; badge.className = 'pv-badge' + (d && d.found ? ' on' : ''); }
-    bDet.onclick = function () { say(msg, 'بيدوّر…'); api('GET', '/api/providers/cli').then(function (d) { show(d); say(msg, d.found ? 'لقيت opencode: ' + d.path : 'opencode مش مثبّت (npm i -g opencode-ai) أو اكتب مساره', !d.found); loadLive('opencode-cli').then(apply); }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); }); };
-    bTest.onclick = function () { say(msg, 'بيختبر…'); api('POST', '/api/providers/cli/test', {}).then(function (j) { if (j.found) show(j); say(msg, j.ok ? 'شغال ✓ ' + (j.version || '') + ' — ' + (j.models || []).length + ' موديل' + (j.warn ? ' (' + j.warn + ')' : '') : 'فشل: ' + (j.err || ''), !j.ok); if (j.ok) { st.live['opencode-cli'] = j.models || []; apply(); } }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); }); };
-    bPath.onclick = function () { api('POST', '/api/providers/cli/path', { path: pin.value.trim() }).then(function (j) { say(msg, j.ok ? 'اتحفظ المسار' : errText(j), !j.ok); if (j.ok) bDet.onclick(); }); };
-    box.append(head, note, row, msg);
-    bDet.onclick();
+    var list = el('div', 'pv-steps'); list.setAttribute('aria-label', 'أماكن البحث عن opencode');
+    var log = el('pre', 'pv-log'); log.hidden = true;
+    function show(d) { st.cli = d; badge.textContent = d && d.found ? (d.versionOk === false ? 'لقيته بس مبيشتغل' : 'متلاقي' + (d.version ? ' (' + d.version + ')' : '')) : 'مش متلاقي'; badge.className = 'pv-badge' + (d && d.found && d.versionOk !== false ? ' on' : ''); steps(d); }
+    function steps(d) {
+      list.textContent = '';
+      ((d && d.steps) || []).forEach(function (s) {
+        var det = el('details', 'pv-step pv-' + s.status); var sum = el('summary', null); sum.dir = 'rtl'; sum.textContent = ((s.status === 'found' ? '✓ ' : s.status === 'skipped' ? '– ' : '✗ ') + s.label + ' — ' + (s.status === 'found' ? 'لقيته' : s.reason || (s.status === 'skipped' ? 'اتخطّى' : 'مفيش')));
+        if (s.status === 'found') det.open = true;
+        det.append(sum);
+        (s.checked || []).forEach(function (c) { det.append(el('div', 'pv-chk' + (c.ok ? ' ok' : ''), (c.ok ? '✓ ' : '✗ ') + c.path + (c.reason ? ' — ' + c.reason : ''))); });
+        if (s.note) det.append(el('div', 'pv-chk', 'ملحوظة: ' + s.note));
+        list.append(det);
+      });
+    }
+    function search(label) {
+      say(msg, label || 'بيدوّر في كل الأماكن…'); bDet.disabled = true;
+      return api('GET', '/api/providers/cli').then(function (d) {
+        bDet.disabled = false; show(d);
+        say(msg, d.found && d.versionOk !== false ? 'لقيت opencode: ' + d.path + (d.via ? ' (من: ' + d.via + ')' : '') : (d.reason || 'opencode مش موجود'), !(d.found && d.versionOk !== false));
+        return loadLive('opencode-cli').then(apply);
+      }).catch(function () { bDet.disabled = false; say(msg, 'تعذر الاتصال بالسيرفر (السيرفر مقفول؟)', true); });
+    }
+    bDet.onclick = function () { search(); };
+    bTest.onclick = function () { say(msg, 'بيختبر…'); api('POST', '/api/providers/cli/test', {}).then(function (j) { if (j.steps) steps(j); if (j.found) show(j); say(msg, j.ok ? 'شغال ✓ ' + (j.version || '') + ' — ' + (j.models || []).length + ' موديل' + (j.warn ? ' (' + j.warn + ')' : '') : 'فشل: ' + (j.err || ''), !j.ok); if (j.ok) { st.live['opencode-cli'] = j.models || []; apply(); } }).catch(function () { say(msg, 'تعذر الاتصال بالسيرفر', true); }); };
+    bPath.onclick = function () { api('POST', '/api/providers/cli/path', { path: pin.value.trim() }).then(function (j) { say(msg, j.ok ? 'اتحفظ المسار' : errText(j), !j.ok); if (j.ok) search(); }); };
+    bInst.onclick = function () {
+      say(msg, 'بينزّل OpenCode (npm i -g opencode-ai)… ممكن ياخد دقيقة أو اتنين'); bInst.disabled = true; log.hidden = true;
+      api('POST', '/api/providers/cli/install', {}).then(function (j) {
+        bInst.disabled = false; log.hidden = false; log.textContent = j.log || j.err || '';
+        if (j.detect) show(j.detect);
+        say(msg, j.ok ? 'اتثبّت ✓ ' + (j.detect && j.detect.path || '') : (j.err || 'فشل التثبيت'), !j.ok);
+        if (j.ok) loadLive('opencode-cli').then(apply);
+      }).catch(function () { bInst.disabled = false; say(msg, 'تعذر الاتصال بالسيرفر', true); });
+    };
+    box.append(head, note, row, msg, list, log, row2);
+    search();
     return box;
   }
   function build() {

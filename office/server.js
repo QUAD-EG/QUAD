@@ -1075,6 +1075,7 @@ function handle(req, res) {
       if (mm && method === 'GET') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return providers.fetchModels(mm[1]).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err })); } }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (urlPath === '/api/providers/cli' && method === 'GET') return opencodeCli.detect(true).then((d) => out(200, d));
+    if (urlPath === '/api/providers/cli/install' && method === 'POST') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return readBody(req, res, async () => out(200, await opencodeCli.install())); }
     if (urlPath === '/api/providers/cli/models' && method === 'GET') return opencodeCli.models(true).then((r) => out(200, r.ok ? { ok: true, models: r.models } : { ok: false, models: [], error: r.err }));
     if (urlPath === '/api/providers/cli/test' && method === 'POST') return readBody(req, res, async (d) => out(200, await opencodeCli.test({ model: d && typeof d.model === 'string' ? d.model : undefined })));
     if (urlPath === '/api/providers/cli/path' && method === 'POST') { if (isRemoteReq) return out(403, { errors: ['local only'] }); return readBody(req, res, (d) => { const r = opencodeCli.setPath(d && d.path); out(r.ok ? 200 : 400, r.ok ? { ok: true } : { ok: false, errors: [r.error] }); }); }

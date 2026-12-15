@@ -442,3 +442,9 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 #tab-providers .pv-seg{display:inline-flex;border:1px solid #6b7280;border-radius:8px;overflow:hidden}
 #tab-providers .pv-seg button{border:0;border-radius:0;padding:4px 14px;background:transparent;cursor:pointer;font-weight:600}
 #tab-providers .pv-seg button.on{background:#2563eb;color:#fff}
+#tab-providers .pv-steps{margin:8px 0;display:grid;gap:4px}
+#tab-providers .pv-step{border:1px solid #6b7280;border-radius:6px;padding:4px 8px;font-size:13px}
+#tab-providers .pv-step.pv-found{border-color:#16a34a}
+#tab-providers .pv-chk{direction:ltr;text-align:left;font-family:monospace;font-size:12px;word-break:break-all;color:#9ca3af}
+#tab-providers .pv-chk.ok{color:#16a34a}
+#tab-providers .pv-log{direction:ltr;text-align:left;max-height:200px;overflow:auto;background:#111827;color:#e5e7eb;padding:8px;border-radius:6px;font-size:12px;white-space:pre-wrap}
