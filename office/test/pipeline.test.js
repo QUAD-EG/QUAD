@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { createPipeline, parseDecision } = require('../pipeline.js');
 const { createSkills, normalizeUrl } = require('../skills.js');
-const { createManager, FORBIDDEN_RE } = require('../manager.js');
+const { FORBIDDEN_RE } = require('../briefs.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'quad-pl-'));
 const rj = (f) => JSON.parse(fs.readFileSync(f, 'utf-8'));
@@ -181,27 +181,6 @@ test('skills: whitelist, validation, no overwrite, log, removal', async () => {
   assert.strictEqual(sk.remove('company').ok, false); // only office-installed skills
   assert.ok(sk.remove('seo-basics').ok);
   assert.ok(!fs.existsSync(path.join(root, 'skills', 'seo-basics')));
-});
-
-test('manager: create_project starts the pipeline, install_skill goes through the installer, both reported', async () => {
-  const t = setup({});
-  const chats = {}, team = [];
-  const started = [];
-  const mgr = createManager({
-    DATA: t.DATA, PROJECTS: t.PROJECTS, iso, runOnce: async () => ({ ok: false, err: 'x' }), agentIds: () => ['backend'],
-    agentInfo: () => [], chatRead: () => [], chatAppend: (c, f, x) => { (chats[c] = chats[c] || []).push(x); }, say: (x) => team.push(x), projectList: () => [],
-  });
-  mgr.wire({ pipeline: { start: (id) => { started.push(id); return { ok: true }; }, waitingItems: () => [] }, skills: { install: async (u) => ({ ok: true, name: 'x', bytes: 3, sha256: 'abc' }), remove: () => ({ ok: true, name: 'x' }) } });
-  const m = await mgr.execAction({ type: 'create_project', request: 'تطبيق مهام بسيط', title: 't' });
-  assert.ok(m.includes('بدأ يشتغل'));
-  assert.deepStrictEqual(started, ['P-002']);
-  const f = await mgr.execAction({ type: 'create_project', request: 'forex bot' });
-  assert.ok(f.startsWith('✖'));
-  assert.strictEqual(started.length, 1);
-  const k = await mgr.execAction({ type: 'install_skill', url: 'https://github.com/o/r/blob/main/x/SKILL.md' });
-  assert.ok(k.includes('اتثبّت'));
-  assert.ok(team.some((x) => x.includes('اتثبّت')));
-  assert.ok(!(await mgr.execAction({ type: 'approve_gate', id: 'P-001' })).startsWith('✔')); // the manager has no approve action
 });
 
 test('a repair that works lets the retried stage finish', async () => {

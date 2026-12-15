@@ -135,7 +135,7 @@ test('SELF_IMPROVE_MODE guard: monitoring edits agents/skills/office and runs no
 test('self-improve mode is wired only for monitoring through selfimprove.js (never pipeline stages or other employees)', () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8');
   assert.ok(/selfImprove:\s*true/.test(src('selfimprove.js')) && /AGENT = 'monitoring'/.test(src('selfimprove.js')));
-  for (const f of ['pipeline.js', 'manager.js', 'plans.js', 'build.js']) assert.ok(!/selfImprove\s*:\s*true/.test(src(f)), f);
+  for (const f of ['pipeline.js', 'coordinator.js', 'plans.js', 'build.js']) assert.ok(!/selfImprove\s*:\s*true/.test(src(f)), f);
   assert.ok(/QUAD_GUARD_SELF_IMPROVE: selfImprove/.test(src('server.js')));
 });
 

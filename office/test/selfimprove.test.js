@@ -5,7 +5,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createSelfImprove, ALLOWED } = require('../selfimprove.js');
-const { createManager } = require('../manager.js');
 
 function setup(edit, autoFiles) {
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-sirepo-'));
@@ -88,18 +87,6 @@ test('red tests: nothing is applied; deletions wait; only one run at a time; emp
 test('ALLOWED never covers office/data, secrets, .git or paths outside agents/skills/office', () => {
   for (const ok of ['.claude/agents/qa.md', 'skills/a/SKILL.md', 'skills/a/references/x.md', 'office/server.js', 'office/test/a.test.js']) assert.ok(ALLOWED(ok), ok);
   for (const bad of ['office/data/x.json', 'company/pricing-internal.json', 'company/pricing.json', '.git/config', '.github/workflows/test.yml', 'office/../x', 'skills/../.git/x', 'office/pricing-internal.json', '.claude/agents/../settings.json', 'CLAUDE.md']) assert.ok(!ALLOWED(bad), bad);
-});
-
-test('manager self_improve action: manager chat only, calls the wired function, validates the project id', async () => {
-  const calls = [];
-  const m = createManager({ DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'quad-mgr-')), PROJECTS: fs.mkdtempSync(path.join(os.tmpdir(), 'quad-pj-')), iso: () => 'x', runOnce: async () => ({ ok: true, text: '' }), agentIds: () => ['backend'], agentInfo: () => [], chatRead: () => [], chatAppend: () => {}, say: () => {}, projectList: () => [] });
-  assert.match(await m.execAction({ type: 'self_improve', project: 'P-001', stage: 'backend' }, 'manager'), /^✖/, 'not wired yet');
-  m.wire({ selfImprove: async (p, s, note) => { calls.push([p, s, note]); return { ok: true, id: 'SI-1' }; } });
-  assert.match(await m.execAction({ type: 'self_improve', project: 'P-001', stage: 'backend', note: 'fails' }, 'manager'), /^✔/);
-  assert.deepStrictEqual(calls, [['P-001', 'backend', 'fails']]);
-  assert.match(await m.execAction({ type: 'self_improve', project: '../x' }, 'manager'), /^✖/);
-  assert.match(await m.execAction({ type: 'self_improve', project: 'P-001' }, 'meet-123'), /^✖/);
-  assert.strictEqual(calls.length, 1);
 });
 
 test('risky added code is not executed by the office; a file changed meanwhile is never overwritten (stale baseline)', async () => {

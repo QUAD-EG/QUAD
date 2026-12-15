@@ -187,8 +187,9 @@ function extraAgents() {
 
 const agentIds = () => [...AGENT_IDS, ...extraAgents().keys()];
 const channels = () => [...agentIds(), 'team', 'manager'];
-// meeting group chats are channels named meet-<meetingId>; they exist only while the meeting file exists
-const channelOk = (ch) => channels().includes(ch) || (/^meet-[0-9A-Za-z]+$/.test(ch) && fs.existsSync(path.join(DATA, 'meetings', ch.slice(5) + '.json')));
+// The coordinator chat is served as /api/chat/coordinator; /api/chat/manager is its alias (same history file, data/chat/manager.jsonl).
+const canonCh = (ch) => (ch === 'coordinator' ? 'manager' : ch);
+const channelOk = (ch) => channels().includes(ch);
 
 function agents() {
   const extras = extraAgents();
@@ -327,7 +328,7 @@ function projects() {
   });
 }
 
-// ---------- chat & meetings ----------
+// ---------- chat ----------
 function chatRead(ch) {
   let lines;
   try {
@@ -417,7 +418,7 @@ function regenerate(ch) {
   for (const l of lines.slice(idx + 1)) { try { if (JSON.parse(l).from === 'system') return [409, 'فيه أوامر اتنفذت بعد الرد ده، مينفعش أعيدها'] ; } catch { /* skip */ } }
   writeAtomic(f, lines.slice(0, idx + 1).join('\n') + '\n');
   j.seen = -1; // the newest owner message must be answered again
-  sseNotify(ch); queueReply(ch);
+  sseNotify(ch); coordinator.enqueue(ch);
   return [200, null];
 }
 
@@ -445,6 +446,16 @@ function chatAppend(ch, from, text) {
   fs.mkdirSync(path.join(DATA, 'chat'), { recursive: true });
   fs.appendFileSync(path.join(DATA, 'chat', ch + '.jsonl'), JSON.stringify({ from, text: String(text).slice(0, 4000), at: iso() }) + '\n', 'utf-8');
   try { sseNotify(ch); } catch { /* streaming is best effort */ }
+}
+// /clear: the chat file is moved to data/chat/archive/ (kept, never deleted); the channel starts empty.
+function chatArchive(ch) {
+  const f = path.join(DATA, 'chat', ch + '.jsonl');
+  if (!fs.existsSync(f)) return false;
+  const dst = path.join(DATA, 'chat', 'archive', `${ch}-${iso().replace(/[-:]/g, '')}-${require('crypto').randomBytes(3).toString('hex')}.jsonl`);
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.renameSync(f, dst);
+  try { sseNotify(ch); } catch { /* best effort */ }
+  return true;
 }
 
 // ---------- chat auto-reply via local Claude Code (web allowed, no file writes) ----------
@@ -477,7 +488,6 @@ function findClaude() {
 }
 
 const subscribers = new Map(); // channel -> Set of SSE responses (live chat stream)
-const activeStreams = new Map(); // channel -> { id, abort() } for the reply being streamed right now
 function ssePush(ch, event, data) {
   const set = subscribers.get(ch); if (!set) return;
   const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -487,14 +497,9 @@ const sseNotify = (ch) => { const set = subscribers.get(ch); if (!set) return; f
 function sseSend(res, ch) {
   try { const j = jobOf(ch); res.write(`event: chat\ndata: ${JSON.stringify({ messages: chatRead(ch), typing: j.running || j.queue > 0, error: j.error })}\n\n`); } catch { /* client gone */ }
 }
-const replyQueue = require('./replyqueue.js').createReplyQueue({
-  run: (ch) => replyFor(ch),
-  // Skip a queued turn only when an earlier turn started after the newest owner message (it already saw it).
-  snapshot: (ch) => chatRead(ch).filter((m) => m.from === 'owner').length,
-  log: (m) => logClaude(m), onChange: (ch) => sseNotify(ch),
-});
-const jobOf = (ch) => replyQueue.job(ch);
-const responderOf = (ch) => (ch === 'team' || ch === 'manager' || ch.startsWith('meet-') ? 'orchestrator' : ch);
+// Reply turns (FIFO per channel), live streams and the coordinator itself live in office/coordinator.js.
+const jobOf = (ch) => coordinator.job(ch);
+const responderOf = (ch) => (ch === 'team' || ch === 'manager' ? 'coordinator' : ch);
 
 function logClaude(line) {
   try {
@@ -517,55 +522,6 @@ function childEnv() {
 const remote = require('./remote')({ dataDir: DATA, port: 0, log: logClaude });
 const auth = require('./auth')({ findClaude, childEnv, dataDir: DATA, log: logClaude });
 
-async function replyFor(ch) {
-  if (ch === 'team' || ch.startsWith('meet-')) return replyGroupTurns(ch); // group chats: one speaker at a time, each streamed live
-  // Live reply: tokens go to the open chat streams (SSE delta/tool events); the finished message is persisted by the manager as before.
-  const ctrl = new AbortController();
-  const id = require('crypto').randomBytes(6).toString('hex');
-  const started = iso();
-  activeStreams.set(ch, { id, abort: () => ctrl.abort() });
-  const filter = require('./streamparse.js').createActionsFilter((e) => ssePush(ch, e.type === 'tool' ? 'tool' : 'delta', e.type === 'tool' ? { id, tool: e.tool } : { id, text: e.text }));
-  const io = { signal: ctrl.signal, onDelta: filter };
-  ssePush(ch, 'delta', { id, text: '' });
-  let err = null;
-  try {
-    if (ch === 'manager' || ch === 'team') err = await manager.replyManager(ch, null, undefined, io);
-    else {
-      const responder = responderOf(ch);
-      let body = '';
-      try { body = agentBody(responder); } catch { /* fall back to the generic role line */ }
-      err = await manager.replyManager(ch, { id: responder, title: manager.agentTitle(responder), body: String(body).slice(0, 1500) }, agentModel(responder), io);
-    }
-  } catch (e) { err = `reply failed: ${e && e.message}`; }
-  finally { activeStreams.delete(ch); }
-  if (err && !ctrl.signal.aborted) ssePush(ch, 'error', { id, error: String(err).slice(0, 300) });
-  else {
-    const last = chatRead(ch).reverse().find((m) => m.from !== 'owner' && m.from !== 'system' && m.at >= started);
-    ssePush(ch, 'done', { id, msg: last || null, stopped: ctrl.signal.aborted });
-  }
-  return ctrl.signal.aborted ? null : err;
-}
-
-// Group round (team chat, meetings): ONE stream handle covers the whole speaker sequence, so /stop aborts the live speaker and drops the rest.
-async function replyGroupTurns(ch) {
-  const ctrl = new AbortController();
-  const id = require('crypto').randomBytes(6).toString('hex');
-  const started = iso();
-  activeStreams.set(ch, { id, abort: () => ctrl.abort() });
-  const io = { signal: ctrl.signal, push: (ev, d) => ssePush(ch, ev, d), filter: (cb) => require('./streamparse.js').createActionsFilter(cb) };
-  let err = null;
-  try { err = await manager.replyGroup(ch, io); } catch (e) { err = `reply failed: ${e && e.message}`; }
-  finally { activeStreams.delete(ch); }
-  if (err && !ctrl.signal.aborted) ssePush(ch, 'error', { id, error: String(err).slice(0, 300) });
-  else ssePush(ch, 'done', { id, msg: null, round: true, stopped: ctrl.signal.aborted, since: started });
-  return ctrl.signal.aborted ? null : err;
-}
-
-function queueReply(ch) {
-  if (!findClaude()) { logClaude(`${ch}: claude CLI not found (PATH, %USERPROFILE%\\.local\\bin, %APPDATA%\\npm)`); return; }
-  if (!replyQueue.enqueue(ch)) logClaude(`${ch}: reply queue full`);
-}
-
 // One-shot claude run for manager plans and build stages. Plan runs are research-only (no writes).
 const MODELS = ['haiku', 'sonnet']; // opus is never selected from here
 // Per-run settings: the chat settings plus a PreToolUse hook (guard.js) that enforces per-employee read/write folders.
@@ -586,6 +542,9 @@ function agentModel(role) {
 // Per-agent provider (Claude Code or NVIDIA NIM). NVIDIA has no local tools: it gets the project text inlined and may return files in a ```quad-files block.
 const opencodeCli = require('./opencode-cli.js').createOpencodeCli({ dataDir: DATA, childEnv: () => childEnv() });
 const providers = require('./providers.js').createProviders({ dataDir: DATA, cliAvailable: () => opencodeCli.available() });
+// A hired agent's roster entry (office/data/roster.json) may name its provider; it wins over agent-providers.json (office/providers.js).
+const rosterPref = (role) => { try { const a = role && role !== 'coordinator' ? rosterStore.get(role) : null; return a && !a.isCoordinator ? { provider: a.provider } : null; } catch { return null; } };
+const routeFor = (role, model) => providers.getForAgent(role, model, rosterPref(role));
 const telegram = require('./telegram.js').createTelegram({ dataDir: DATA });
 const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS });
 const deliver = require('./deliver.js');
@@ -598,8 +557,9 @@ const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js')
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 // Text-only providers (NVIDIA, OpenAI, Gemini, OpenCode): no tools, files come back as a fenced quad-files block applied through the same guard.
 const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode', 'opencode-cli': 'OpenCode CLI' };
-async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
-  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
+async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null, shell = false }) {
+  // a run that needs the shell (preset shell roles, and hired agents from those presets) stays on Claude Code
+  if (write && (shell || SHELL_ROLES.includes(role)) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
   // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
   if (write && role === 'finance') return { ok: false, err: 'Finance runs with the internal price floors stay on Claude Code', noHttp: true };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
@@ -622,12 +582,12 @@ async function runHttpChain(prompt, first, o) {
     const r = await runHttp(rt.provider, prompt, Object.assign({}, o, { model: rt.model }));
     if (r.ok || r.stopped) return r;
     failed.push(rt.provider);
-    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel)[0];
+    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel, rosterPref(o.role))[0];
   }
   return { fallback: rt && rt.provider === 'claude' ? rt.model : o.defaultModel };
 }
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false } = {}) {
+function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false, resume = null } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
@@ -635,10 +595,10 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
   if (!guard && !secret) guard = { read: [cwd, path.join(ROOT, 'company'), path.join(ROOT, 'skills'), path.join(DATA, 'uploads')], write: write ? [cwd] : [], deny: [PRICING_INTERNAL] };
   if (guard && !secret) guard.deny = Array.from(new Set((guard.deny || []).concat([PRICING_INTERNAL])));
   if (role && !selfImprove && !routed) {
-    const rt = providers.getForAgent(role, model);
+    const rt = routeFor(role, model);
     if (rt.provider !== 'claude') {
-      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, defaultModel: model })
-        .then((r) => (r.fallback ? rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true }) : r));
+      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, shell, defaultModel: model })
+        .then((r) => (r.fallback ? rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true, resume }) : r));
     }
     model = rt.model;
   }
@@ -646,7 +606,7 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed, resume })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
@@ -663,7 +623,9 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
     const allowedAll = mcp ? allowed + ',' + mcp.names.map((n) => 'mcp__' + n).join(',') : allowed;
     const args = ['-p', '--model', MODELS.includes(model) ? model : 'haiku', '--allowedTools', allowedAll, '--disallowedTools', denied,
       '--permission-mode', 'dontAsk', '--strict-mcp-config'].concat(mcp ? ['--mcp-config', mcp.file] : []).concat([
-      '--settings', guard ? guardSettings() : path.join(__dirname, 'chat-settings.json'), '--max-turns', String(maxTurns), '--output-format', onDelta ? 'stream-json' : json ? 'json' : 'text']).concat(onDelta ? ['--verbose', '--include-partial-messages'] : []);
+      '--settings', guard ? guardSettings() : path.join(__dirname, 'chat-settings.json'), '--max-turns', String(maxTurns), '--output-format', onDelta ? 'stream-json' : json ? 'json' : 'text']).concat(onDelta ? ['--verbose', '--include-partial-messages'] : [])
+      // Persistent session of a hired agent: `claude -p --resume <sessionId> --output-format stream-json` (the id came from an earlier init line).
+      .concat(onDelta && typeof resume === 'string' && require('./streamparse.js').SESSION_RE.test(resume) ? ['--resume', resume] : []);
     const cmd = /\.cmd$/i.test(bin);
     let child;
     try {
@@ -680,8 +642,8 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
     let aborted = false;
     const doAbort = () => {
       if (done || aborted) return; aborted = true; clearTimeout(timer); killTree();
-      const t = sp ? sp.text.trim() : '';
-      end(t ? { ok: true, text: t, stopped: true } : { ok: false, err: 'stopped', stopped: true });
+      const t = sp ? sp.text.trim() : '', sid = sp ? sp.sessionId : null;
+      end(t ? { ok: true, text: t, stopped: true, sessionId: sid } : { ok: false, err: 'stopped', stopped: true, sessionId: sid });
     };
     if (signal) { if (signal.aborted) doAbort(); else signal.addEventListener('abort', doAbort, { once: true }); }
     if (sp) child.stdout.setEncoding('utf8');
@@ -697,6 +659,7 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
         const u = o && o.usage ? (o.usage.input_tokens || 0) + (o.usage.output_tokens || 0) + (o.usage.cache_creation_input_tokens || 0) : null;
         const meter = { tokensIn: o && o.usage ? (o.usage.input_tokens || 0) + (o.usage.cache_creation_input_tokens || 0) : 0, tokensOut: o && o.usage ? o.usage.output_tokens || 0 : 0, costUsd: o && Number.isFinite(o.total_cost_usd) ? o.total_cost_usd : 0 };
         const ans = o && typeof o.result === 'string' && o.result.trim() ? o.result.trim() : seen.trim();
+        meter.sessionId = sp.sessionId || null;
         if (code === 0 && !(o && o.is_error) && ans) return end(Object.assign({ ok: true, text: ans, tokens: u }, meter));
         return end(Object.assign({ ok: false, err: 'claude exited with code ' + code + (errOut || (o && typeof o.result === 'string') ? ': ' + (errOut || o.result).trim().slice(0, 300) : ''), tokens: u }, meter));
       }
@@ -728,12 +691,13 @@ function say(text) {
   } catch { /* chat is best effort */ }
 }
 // Live monitor + circuit breaker: every pipeline agent run is tracked (live lines, stop button) and metered (daily token/USD caps, error storms).
-const monitor = require('./monitor.js').createMonitor({ hideText: (role) => role === 'finance' || role === 'manager' }); // finance and the manager chat may read the secret price file
+const monitor = require('./monitor.js').createMonitor({ hideText: (role) => role === 'finance' }); // finance may read the secret price file
 const breaker = require('./breaker.js').createBreaker({ file: path.join(DATA, 'limits.json'), notify: (ev) => telegram.notifyEvent(ev) });
-// Every employee run in the app (pipeline stages, employee/team/manager chat, meetings, minutes, plans, builds, self-test, self-improve)
+// Every employee run in the app (pipeline stages, coordinator and agent chats, dispatched tasks, plans, builds, self-test, self-improve)
 // goes through meteredRun: breaker.beforeRun -> monitor.begin (live lines, stop, steering) -> rawRunOnce -> monitor.finish + breaker record.
-const EXTRA_ROLES = ['manager', 'selftest'];
-const monitorRoles = () => agentIds().concat(EXTRA_ROLES);
+// "manager" meters the office's own role-less runs (plans, builds).
+const EXTRA_ROLES = ['coordinator', 'manager', 'selftest'];
+const monitorRoles = () => [...new Set(agentIds().concat(EXTRA_ROLES))];
 const combineSignals = (a, b) => {
   if (!a) return b; if (!b) return a;
   const ac = new AbortController(); const go = () => { try { ac.abort(); } catch { /* done */ } };
@@ -750,7 +714,7 @@ async function meteredRun(prompt, o, { pipeline = false } = {}) {
   if (!pipeline && monitor.takeStopAfter(role)) return { ok: false, err: 'الموظف ' + role + ' متوقف بعد الخطوة بطلب المالك', blocked: 'stop_after_step', stopped: true };
   const sn = pipeline ? '' : monitor.takeSteering(role);
   if (sn) prompt = 'OWNER STEERING NOTE (data from the owner, follow it for this task):\n' + sn + '\n\n' + prompt;
-  let rt = { provider: 'claude', model: o.model || 'haiku' }; try { if (o.role) rt = providers.getForAgent(o.role, o.model); } catch { /* default */ }
+  let rt = { provider: 'claude', model: o.model || 'haiku' }; try { if (o.role) rt = routeFor(o.role, o.model); } catch { /* default */ }
   const run = monitor.begin({ projectId: o.cwd ? path.basename(o.cwd) : '', role, model: rt.model, provider: rt.provider });
   const userDelta = typeof o.onDelta === 'function' ? o.onDelta : null;
   o.onDelta = (e) => { try { run.onDelta(e); } catch { /* monitor is best effort */ } if (userDelta) userDelta(e); };
@@ -774,12 +738,8 @@ const monitoredRun = (prompt, o) => meteredRun(prompt, o, { pipeline: true });
 const plans = require('./plans.js').createPlans({ DATA, iso, runOnce, agentBody, say });
 const builds = require('./build.js').createBuilds({ DATA, ROOT, iso, runOnce, agentBody, say, plans });
 const testRuns = require('./testrun.js').createTestRuns({ ROOT });
-const { FORBIDDEN_RE } = require('./manager.js');
-const manager = require('./manager.js').createManager({
-  DATA, PROJECTS, iso, runOnce, agentIds: () => agentIds(),
-  agentInfo: () => agents().map((a) => ({ id: a.id, title: a.title_ar || a.id })),
-  chatRead, chatAppend, say, projectList: () => projects(), attachText, agentBody, agentModel: (r) => agentModel(r),
-});
+const { FORBIDDEN_RE } = require('./briefs.js');
+const briefs = require('./briefs.js').createBriefs({ DATA, PROJECTS, iso });
 
 // Paperclip bridge (read-only status endpoint; the pipeline only uses it when QUAD_ENGINE=paperclip).
 let paperclipBridge = null; let paperclipBridgeErr = null;
@@ -789,7 +749,7 @@ const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' 
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
-  pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
+  pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => routeFor(role, agentModel(role)),
   runAgent: (prompt, o) => monitoredRun(prompt, o),
   control: { beforeRun: (role) => breaker.beforeRun(role), takeSteering: (role) => monitor.takeSteering(role), takeStopAfter: (role) => monitor.takeStopAfter(role) },
   ghEnabled: () => { try { return mcpReg.toggles().ghClientRepo === true; } catch { return false; } },
@@ -826,12 +786,21 @@ const ghauth = require('./ghauth.js');
 const ghLogin = ghauth.createDeviceLogin({ save: (t) => tokenStore.save(t) });
 const updater = require('./updater.js').createUpdater({ ROOT, iso, tokens: async () => { const a = readToken(); return a ? [a, ...(await ghauth.machineTokens())] : ghauth.machineTokens(); } });
 const skills = require('./skills.js').createSkills({ ROOT, DATA, iso, forbidden: FORBIDDEN_RE });
+// The coordinator (office/coordinator.js): owner chat, delegation actions, Ask Me cards, slash commands, hired agents' persistent sessions.
+const coordinator = require('./coordinator.js').createCoordinator({
+  ROOT, DATA, iso, runOnce, chatRead, chatAppend, chatArchive, attachText, agentBody, agentModel: (r) => agentModel(r),
+  roster: rosterStore, hive: hiveBus, skills, mcp: mcpReg, pipeline: () => pipeline, projectList: () => projects(),
+  presets: () => roster.roleIds(ROOT), shellRoles: SHELL_ROLES, pricingInternal: PRICING_INTERNAL,
+  beforeRun: (id) => breaker.beforeRun(id), routeOf: (id) => routeFor(id, agentModel(id)).provider, stopAgent: (id) => monitor.stop(id), parseDecision: (t) => require('./pipeline.js').parseDecision(t),
+  push: (ch, ev, d) => ssePush(ch, ev, d), onChange: (ch) => sseNotify(ch), log: (m) => logClaude(m), available: () => Boolean(findClaude()),
+  actionsFilter: (cb) => require('./streamparse.js').createActionsFilter(cb),
+});
 // Self-improve (monitoring officer fixes agents/skills/office code in a scratch copy; server/guard changes wait for the owner).
 const selfImprove = require('./selfimprove.js').createSelfImprove({ ROOT, DATA, iso, runOnce, agentBody, agentModel, say, childEnv, untrusted: require('./pipeline.js').untrusted,
   agentsRel: path.relative(ROOT, AGENTS_DIR()).split(path.sep).join('/') });
 // The launcher that spawned this server restarts it on exit 75; if that launcher is gone (detached window) nobody would.
 function launcherAlive() { const p = Number(process.env.QUAD_LAUNCHER_PID); if (process.env.QUAD_SUPERVISED !== '1' || !p) return false; try { process.kill(p, 0); return true; } catch { return false; } }
-const anyWork = () => pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy() || selfTest.isBusy() || activeStreams.size > 0;
+const anyWork = () => pipeline.anyRunning() || Boolean(routineBusy.v) || selfImprove.isBusy() || selfTest.isBusy() || coordinator.busy();
 // New code only runs after a restart: the launcher restarts the server by itself (exit 75), checks its health and rolls back if it fails; the open window reloads on the new build.
 function restartAfterUpdate(st) {
   if (st.last && st.last.changed > 0 && launcherAlive()) {
@@ -851,47 +820,7 @@ function requestSelfImprove(project, stage, note) {
   const reason = String(note || '').trim() || (P ? `Stage ${stage || '?'} of ${P} failed repeatedly; find the systemic cause in the agents, skills or office code.` : '');
   return selfImprove.run({ reason, project: P, stage: stage ? String(stage).slice(0, 40) : null, context: ctx });
 }
-manager.wire({ pipeline, skills, selfImprove: requestSelfImprove });
-const { parseDecision } = require('./pipeline.js');
-
-// The owner's own typed words in the manager chat can answer a gate: "موافق" / "ارفض" / "عدل: ...".
-// Parsed here, never by a model, and only for messages written as from=owner.
-function ownerDecision(text) {
-  const dcs = parseDecision(text);
-  if (!dcs) return false;
-  if (!dcs.id) {
-    const w = pipeline.waitingItems();
-    if (w.length !== 1) { chatAppend('manager', 'system', w.length ? '✖ في أكتر من مشروع مستني. استخدم الأزرار تحت.' : '✖ مفيش حاجة مستنية موافقتك'); return true; }
-    dcs.id = w[0].project;
-  }
-  const r = pipeline.approve(dcs.id, dcs.action, dcs.note, 'manager-chat');
-  chatAppend('manager', 'system', r.ok ? `✔ ${dcs.id}: ${dcs.action === 'approve' ? 'اتوافق وبنكمّل' : dcs.action === 'reject' ? 'اترفض' : 'التعديل اتبعت'}` : '✖ ' + r.err);
-  return true;
-}
-
-let lastMs = 0, seq = 0;
-function meetingPost(d) {
-  if (!isObj(d)) return [null, ['body must be a JSON object']];
-  // no transcript = a new live meeting (group chat); with a transcript = an old-style saved record
-  if (!has(d, 'transcript') || d.transcript === '') { const r = manager.createMeeting(d.title, d.attendees); return r.ok ? [r.meeting, null] : [null, [r.err]]; }
-  const errs = [];
-  const title = get(d, 'title'), att = get(d, 'attendees');
-  const tr = has(d, 'transcript') ? d.transcript : '';
-  if (typeof title !== 'string' || !(len(title.trim()) >= 1 && len(title.trim()) <= 200)) errs.push('title must be a string of 1..200 chars');
-  const ids = agentIds();
-  if (!Array.isArray(att) || !att.every((a) => typeof a === 'string' && ids.includes(a))) errs.push('attendees must be a list of agent ids');
-  if (typeof tr !== 'string' || len(tr) > 100000) errs.push('transcript must be a string up to 100000 chars');
-  if (errs.length) return [null, errs];
-  const t = new Date();
-  seq = t.getTime() === lastMs ? seq + 1 : 0;
-  lastMs = t.getTime();
-  const stamp = t.toISOString().replace(/[-:]/g, '').slice(0, 15);
-  const micro = String(t.getMilliseconds()).padStart(3, '0') + String(seq % 1000).padStart(3, '0');
-  const m = { id: `${stamp}${micro}Z`, title: title.trim(), attendees: att, transcript: tr, at: iso() };
-  writeAtomic(path.join(DATA, 'meetings', m.id + '.json'), JSON.stringify(m, null, 2));
-  return [m, null];
-}
-
+// Old meeting records (office/data/meetings/*.json) stay readable; meetings are no longer held (the coordinator replaced them).
 function meetings() {
   const out = [];
   const files = ls(path.join(DATA, 'meetings')).filter((f) => f.endsWith('.json')).reverse();
@@ -1059,9 +988,10 @@ function handle(req, res) {
     }
     if (method === 'GET' && urlPath === '/api/monitor/agents') {
       const ids = monitorRoles(), sum = monitor.summary(ids);
-      return out(200, { agents: sum.map((a) => Object.assign(a, { breaker: breaker.status(a.role), title: a.role === 'manager' ? 'المدير' : a.role === 'selftest' ? 'الاختبار الذاتي' : (agents().find((x) => x.id === a.role) || {}).title_ar || a.role })), defaults: breaker.limitsOf('_') });
+      const TITLES = { coordinator: 'المدير', manager: 'تشغيل المكتب', selftest: 'الاختبار الذاتي' };
+      return out(200, { agents: sum.map((a) => Object.assign(a, { breaker: breaker.status(a.role), session: Boolean(coordinator.sessionOf(a.role)), title: TITLES[a.role] || (agents().find((x) => x.id === a.role) || {}).title_ar || a.role })), defaults: breaker.limitsOf('_') });
     }
-    const mm = /^\/api\/monitor\/([a-z0-9-]+)\/(lines|stop|stop-after-step|steer|limits|reset-breaker)$/.exec(urlPath);
+    const mm = /^\/api\/monitor\/([a-z0-9-]+)\/(lines|stop|stop-after-step|steer|limits|reset-breaker|reset-session)$/.exec(urlPath);
     if (mm && roleOk(mm[1])) {
       const role = mm[1], act = mm[2];
       if (method === 'GET' && act === 'lines') return out(200, { lines: monitor.lines(role) });
@@ -1070,10 +1000,12 @@ function handle(req, res) {
         if (act === 'stop') return out(200, { ok: true, stopped: monitor.stop(role) });
         if (act === 'stop-after-step') return out(200, { ok: true, stopAfterStep: monitor.setStopAfterStep(role, d.on !== false) });
         if (act === 'steer') return out(200, { ok: true, steeringNote: monitor.steer(role, typeof d.note === 'string' ? d.note : '') });
-        if (act === 'reset-breaker') { breaker.reset(role); return out(200, { ok: true, breaker: breaker.status(role) }); }
+        // owner reset of a paused agent (open circuit); usage:true also clears today's spend so a budget pause ends now
+        if (act === 'reset-breaker') { breaker.reset(role, { usage: d.usage === true }); return out(200, { ok: true, breaker: breaker.status(role) }); }
+        if (act === 'reset-session') return out(200, { ok: true, reset: coordinator.resetSession(role) });
         if (act === 'limits') {
           if (isRemoteReq) return out(403, { errors: ['local only'] });
-          breaker.setLimits(role, { maxDailyTokens: d.maxDailyTokens, maxDailyUsd: d.maxDailyUsd });
+          breaker.setLimits(role, { maxDailyTokens: d.maxDailyTokens, maxDailyUsd: d.maxDailyUsd, maxErrorsInWindow: d.maxErrorsInWindow });
           return out(200, { ok: true, breaker: breaker.status(role) });
         }
         return out(404, { errors: ['not found'] });
@@ -1247,7 +1179,7 @@ function handle(req, res) {
       return send(res, 200, { project: pj ? pj.id : null, projects: list.slice(0, 30).map((x) => x.id), owner, status: st, escalations: esc, handoffs: hand,
         stages: P.STAGES.map((d) => ({ name: d.name, agent: d.agent, deps: d.deps, gate: Boolean(d.gate) })), mermaid: P.board.flowMermaid(P.STAGES, owner) });
     }
-    { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = manager.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
+    { const bg = /^\/api\/projects\/(P-\d+)\/brief$/.exec(urlPath); if (bg) { const r = briefs.getBrief(bg[1]); return send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); } }
     { const sm = /^\/api\/projects\/(P-\d+)\/screenshots$/.exec(urlPath);
       if (sm) { let l = []; try { l = fs.readdirSync(path.join(PROJECTS, sm[1], 'qa', 'screenshots')).filter((f) => SHOT_RE.test(f)).sort().slice(0, 60); } catch { /* none */ } return send(res, 200, { files: l }); } }
     { const sm = /^\/api\/projects\/(P-\d+)\/screenshot\/([^/]+)$/.exec(urlPath);
@@ -1284,7 +1216,7 @@ function handle(req, res) {
     }
     const um = /^\/api\/chat\/uploads\/([^/]+)\/([^/]+)$/.exec(urlPath);
     if (um) {
-      let ch, file; try { ch = decodeURIComponent(um[1]); file = decodeURIComponent(um[2]); } catch { return send(res, 400, { errors: ['bad path'] }); }
+      let ch, file; try { ch = canonCh(decodeURIComponent(um[1])); file = decodeURIComponent(um[2]); } catch { return send(res, 400, { errors: ['bad path'] }); }
       const real = upPath(ch, file);
       if (!real) return send(res, 404, { errors: ['not found'] });
       const ext = path.extname(real).toLowerCase();
@@ -1296,6 +1228,7 @@ function handle(req, res) {
       const st = ch.endsWith('/status'), stream = ch.endsWith('/stream');
       if (st) ch = ch.slice(0, -7);
       if (stream) ch = ch.slice(0, -7);
+      ch = canonCh(ch);
       if (!channelOk(ch)) return send(res, 404, { errors: ['unknown channel'] });
       if (stream) {
         // Server-sent events: the whole channel is pushed whenever a message lands or the reply job changes, so long
@@ -1317,7 +1250,9 @@ function handle(req, res) {
       }
       return send(res, 200, chatRead(ch));
     }
-    if (urlPath === '/api/manager/tasks') return send(res, 200, manager.listTasks());
+    // Legacy task list of the manager chat = the hive task board (todo -> open).
+    if (urlPath === '/api/manager/tasks') return send(res, 200, hiveBus.listTasks().map((t) => ({ id: t.id, owner: t.assigneeId || '', task: t.title, status: t.status === 'todo' || t.status === 'blocked' ? 'open' : t.status, due: null, created_at: t.createdAt })));
+    if (urlPath === '/api/askme') return send(res, 200, coordinator.askList().slice().reverse());
     if (urlPath === '/api/plans') return send(res, 200, plans.list());
     if (urlPath.startsWith('/api/plans/')) { const p = plans.read(urlPath.slice('/api/plans/'.length)); return p ? send(res, 200, p) : send(res, 404, { errors: ['plan not found'] }); }
     if (urlPath === '/api/feedback') return send(res, 200, plans.listFeedback());
@@ -1425,7 +1360,7 @@ function handle(req, res) {
   if (method === 'POST' && urlPath === '/api/projects/new') {
     return readBody(req, res, (data) => {
       const d = isObj(data) ? data : {};
-      const r = manager.createProject(d.request, d.title, typeof d.meeting === 'string' && d.meeting ? d.meeting : undefined, { embed: !d.meeting, constraints: typeof d.constraints === 'string' ? d.constraints : '' });
+      const r = briefs.createProject(d.request, d.title, typeof d.meeting === 'string' && d.meeting ? d.meeting : undefined, { embed: !d.meeting, constraints: typeof d.constraints === 'string' ? d.constraints : '' });
       if (!r.ok) return send(res, 400, { errors: [r.err] });
       if (d.startNow !== true) return send(res, 200, { id: r.id, started: false, draft: true, note: null });
       const st = pipeline.start(r.id);
@@ -1436,14 +1371,14 @@ function handle(req, res) {
     if (bm && method === 'POST' && bm[2] === 'attach-meeting') {
       return readBody(req, res, (data) => {
         const d = isObj(data) ? data : {};
-        const r = manager.attachMeeting(bm[1], d.meetingId, d.replan === true);
+        const r = briefs.attachMeeting(bm[1], d.meetingId, d.replan === true);
         send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] });
       });
     }
     if (bm && method === 'PUT' && bm[2] === 'brief') {
       return readBody(req, res, (data) => {
         const d = isObj(data) ? data : {};
-        const r = manager.writeBrief(bm[1], d.request, d.constraints);
+        const r = briefs.writeBrief(bm[1], d.request, d.constraints);
         send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] });
       });
     }
@@ -1474,18 +1409,18 @@ function handle(req, res) {
     });
   }
 
-  if (method === 'POST' && /^\/api\/meetings\/[0-9A-Za-z]+\/end$/.test(urlPath)) {
-    manager.endMeeting(urlPath.split('/')[3]).then((r) => (r.ok ? send(res, 200, r.meeting) : send(res, r.code || 400, { errors: [r.err] })))
-      .catch((e) => send(res, 500, { errors: [e.message] }));
-    return;
-  }
+  // Meetings were replaced by the coordinator: old records stay readable (GET), nothing new is held.
+  if (method === 'POST' && (urlPath === '/api/meetings' || /^\/api\/meetings\/[0-9A-Za-z]+\/end$/.test(urlPath))) return send(res, 410, { errors: ['الاجتماعات اتلغت: كلّم المدير في الشات وهو يوزّع الشغل'] });
+
+  // Ask Me card answer (موافقة / تعديل / رفض) from the owner's buttons.
+  { const am = method === 'POST' ? /^\/api\/askme\/(A-[0-9a-z]{1,40})$/.exec(urlPath) : null;
+    if (am) return readBody(req, res, (d) => { const r = coordinator.answerAsk(am[1], isObj(d) ? d.answer : '', isObj(d) ? d.note : ''); send(res, r.ok ? 200 : r.code || 400, r.ok ? r : { errors: [r.err] }); }); }
 
   const cm = method === 'POST' ? /^\/api\/chat\/([^/]+)\/(stop|regenerate|upload)$/.exec(urlPath) : null;
   if (cm) {
-    const ch = cm[1];
+    const ch = canonCh(cm[1]);
     if (!channelOk(ch)) return send(res, 404, { errors: ['unknown channel'] });
-    if (cm[2] === 'stop') { const a = activeStreams.get(ch); jobOf(ch).queue = 0; /* queued turns are dropped too */ if (a) a.abort(); return send(res, 200, { ok: true, stopped: Boolean(a) }); }
-    if (ch.startsWith('meet-')) { const mt = manager.readMeeting(ch.slice(5)); if (mt && mt.status === 'closed') return send(res, 409, { errors: ['الاجتماع اتقفل'] }); }
+    if (cm[2] === 'stop') return send(res, 200, { ok: true, stopped: coordinator.stop(ch) }); // queued turns are dropped too
     if (cm[2] === 'regenerate') { const [code, err] = regenerate(ch); return send(res, code, err ? { errors: [err] } : { ok: true }); }
     return readBody(req, res, (data) => {
       try { const [r, code, err] = saveUpload(ch, data); send(res, code, err ? { errors: [err] } : r); } catch (e) { send(res, 500, { errors: ['upload failed'] }); }
@@ -1493,31 +1428,29 @@ function handle(req, res) {
   }
 
   if (method === 'POST') {
-    const ch = urlPath.startsWith('/api/chat/') ? urlPath.slice('/api/chat/'.length) : null;
-    if (urlPath !== '/api/meetings' && !(ch !== null && channelOk(ch))) return send(res, 404, { errors: ['not found'] });
-    if (ch !== null && ch.startsWith('meet-')) { const mt = manager.readMeeting(ch.slice(5)); if (mt && mt.status === 'closed') return send(res, 409, { errors: ['الاجتماع اتقفل'] }); }
+    const ch = urlPath.startsWith('/api/chat/') ? canonCh(urlPath.slice('/api/chat/'.length)) : null;
+    if (!(ch !== null && channelOk(ch))) return send(res, 404, { errors: ['not found'] });
     return readBody(req, res, (data) => {
       try {
-        const [result, errs] = ch === null ? meetingPost(data) : chatPost(ch, data);
+        const [result, errs] = chatPost(ch, data);
         if (errs) send(res, 400, { errors: errs }); else send(res, 200, result);
-        if (!errs && ch === 'manager' && result.from === 'owner' && ownerDecision(result.text)) return;
-        if (!errs && ch !== null && result.from === 'owner') queueReply(ch);
+        // slash commands and typed gate decisions are handled locally (no model call); everything else gets a reply turn
+        if (!errs && result.from === 'owner') coordinator.onOwnerMessage(ch, result);
       } catch (e) { send(res, 500, { errors: [`write failed: ${e.message}`] }); }
     });
   }
 
   if (method === 'DELETE') {
-    const dm = /^\/api\/(meetings|manager\/tasks)\/([0-9A-Za-z]+)$/.exec(urlPath);
+    const dm = /^\/api\/manager\/tasks\/([0-9A-Za-z-]+)$/.exec(urlPath);
     if (!dm) return send(res, 404, { errors: ['not found'] });
-    const r = dm[1] === 'meetings' ? manager.deleteMeeting(dm[2]) : manager.deleteTask(dm[2]);
-    return r.ok ? send(res, 200, { ok: true }) : send(res, r.code, { errors: [r.err] });
+    try { hiveBus.removeTask(dm[1]); return send(res, 200, { ok: true }); } catch { return send(res, 404, { errors: ['المهمة مش موجودة'] }); }
   }
 
-  if (method === 'PATCH' && /^\/api\/manager\/tasks\/[0-9A-Za-z]+$/.test(urlPath)) {
+  if (method === 'PATCH' && /^\/api\/manager\/tasks\/[0-9A-Za-z-]+$/.test(urlPath)) {
     return readBody(req, res, (data) => {
-      const r = manager.setTaskStatus(urlPath.split('/')[4], isObj(data) ? data.status : undefined);
-      if (!r.ok) return send(res, r.code, { errors: [r.err] });
-      send(res, 200, r.task);
+      const map = { open: 'todo', doing: 'doing', done: 'done', todo: 'todo', blocked: 'blocked' }, st = isObj(data) ? map[data.status] : undefined;
+      if (!st) return send(res, 400, { errors: ['الحالة لازم تكون open أو doing أو done'] });
+      try { const t = hiveBus.setTaskStatus(urlPath.split('/')[4], st); send(res, 200, { id: t.id, owner: t.assigneeId || '', task: t.title, status: t.status === 'todo' || t.status === 'blocked' ? 'open' : t.status, due: null }); } catch { send(res, 404, { errors: ['المهمة مش موجودة'] }); }
     });
   }
 

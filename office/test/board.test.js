@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createPipeline, STAGES, HANDOFF_DIR, board } = require('../pipeline.js');
-const { FORBIDDEN_RE } = require('../manager.js');
+const { FORBIDDEN_RE } = require('../briefs.js');
 
 test('parseNote reads the speech-act header and clamps bad values', () => {
   assert.deepStrictEqual(board.parseNote('act: request\nhops: 2\nneeds_human: true\nsubject: x\n\nbody'), { act: 'request', hops: 2, needs_human: true, subject: 'x' });

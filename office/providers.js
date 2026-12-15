@@ -134,17 +134,27 @@ function createProviders({ dataDir, platform = process.platform, exec, endpoint 
 
   // The route for one employee. A provider without a key is skipped: the fallback list is walked, the last resort is Claude on the default model (Haiku).
   const usable = (e) => e && (e.provider === 'claude' ? CLAUDE_MODELS.includes(e.model) : e.provider === 'opencode-cli' ? !!cliAvailable() : HTTP_IDS.includes(e.provider) && !!readKey(e.provider));
-  function getForAgent(role, defaultModel = 'haiku') {
+  // pref = the hired agent's roster entry ({ provider }): a non-Claude roster provider wins over agent-providers.json, with the model
+  // set for that role in the Models tab when it is the same provider, else the provider's first preset. A roster "claude" (the roster
+  // default) keeps the Models tab choice.
+  function prefRoute(role, pref) {
+    const p = pref && typeof pref.provider === 'string' ? pref.provider : '';
+    if (!HTTP_IDS.includes(p)) return null; // 'claude' (or nothing) = no roster preference
     const a = ROLE_RE.test(String(role)) ? loadAgents()[role] : null;
-    if (usable(a)) return { provider: a.provider, model: a.model };
-    if (a && a.provider !== 'claude') { const f = loadFallback().find(usable); if (f) return { provider: f.provider, model: f.model }; }
+    return { provider: p, model: a && a.provider === p ? a.model : HTTP_PROVIDERS[p].presets[0] };
+  }
+  function getForAgent(role, defaultModel = 'haiku', pref = null) {
+    const pr = prefRoute(role, pref);
+    const a = ROLE_RE.test(String(role)) ? loadAgents()[role] : null;
+    for (const e of [pr, a]) if (usable(e)) return { provider: e.provider, model: e.model };
+    if (pr || (a && a.provider !== 'claude')) { const f = loadFallback().find(usable); if (f) return { provider: f.provider, model: f.model }; }
     return { provider: 'claude', model: defaultModel };
   }
   // Routes to try after `current` failed at run time (same walk, never the one that just failed, Claude Haiku last).
-  function nextRoutes(role, failed, defaultModel = 'haiku') {
+  function nextRoutes(role, failed, defaultModel = 'haiku', pref = null) {
     const out = []; const seen = new Set(failed || []);
     const a = ROLE_RE.test(String(role)) ? loadAgents()[role] : null;
-    for (const e of [a].concat(loadFallback())) { if (usable(e) && !seen.has(e.provider)) { seen.add(e.provider); out.push({ provider: e.provider, model: e.model }); } }
+    for (const e of [prefRoute(role, pref), a].concat(loadFallback())) { if (usable(e) && !seen.has(e.provider)) { seen.add(e.provider); out.push({ provider: e.provider, model: e.model }); } }
     if (!seen.has('claude')) out.push({ provider: 'claude', model: defaultModel });
     return out;
   }

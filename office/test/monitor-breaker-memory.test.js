@@ -109,7 +109,7 @@ test('HTTP: /api/monitor/* and /api/memory/search', async (t) => {
   assert.ok(/Serving on/.test(log), log);
 
   const ag = await req(port, 'GET', '/api/monitor/agents'); assert.strictEqual(ag.status, 200);
-  const j = JSON.parse(ag.body); assert.strictEqual(j.agents.length, 17); // 15 employees + manager + selftest
+  const j = JSON.parse(ag.body); assert.strictEqual(j.agents.length, 18); // 15 employees + coordinator + manager (office runs) + selftest
   assert.ok(j.agents.every((a) => a.breaker && a.breaker.circuitOpen === false && a.status === 'idle'));
   assert.strictEqual(ag.headers['cache-control'], 'no-store'); assert.strictEqual(ag.headers['x-content-type-options'], 'nosniff');
 

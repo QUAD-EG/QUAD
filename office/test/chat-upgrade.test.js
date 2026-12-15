@@ -117,14 +117,14 @@ test('live chat: SSE delta/tool/done, message persisted, regenerate replaces the
   assert.equal(done.data.msg.text, 'مرحبا بالعالم');
   assert.ok(!JSON.stringify(es.events).includes('SECRET-PATH'));
   let msgs = json(await req(port, 'GET', '/api/chat/manager'));
-  assert.deepEqual(msgs.map((m) => m.from), ['owner', 'orchestrator']); // persisted exactly once
+  assert.deepEqual(msgs.map((m) => m.from), ['owner', 'coordinator']); // persisted exactly once
 
   // regenerate: the old agent reply is dropped and a fresh one streamed
   const before = es.events.filter((e) => e.event === 'done').length;
   assert.deepEqual(json(await req(port, 'POST', '/api/chat/manager/regenerate', '{}')), { ok: true });
   await es.waitFor((e) => e.event === 'done' && es.events.filter((x) => x.event === 'done').length > before);
   msgs = json(await req(port, 'GET', '/api/chat/manager'));
-  assert.deepEqual(msgs.map((m) => m.from), ['owner', 'orchestrator']);
+  assert.deepEqual(msgs.map((m) => m.from), ['owner', 'coordinator']);
   assert.equal((await req(port, 'POST', '/api/chat/nope/regenerate', '{}')).status, 404);
 
   // stop: partial text is kept, a done event (stopped) is emitted, nothing hangs

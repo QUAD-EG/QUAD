@@ -4,9 +4,10 @@
 // The final answer comes from the `result` line; the text deltas seen so far are the fallback when the run ends without one.
 const MAX_LINE = 2 * 1024 * 1024; // same cap as the plain stdout buffer
 const NAME_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const SESSION_RE = /^[A-Za-z0-9-]{8,64}$/; // session_id from the init/result lines (used for --resume)
 
 function createStreamParser(onDelta = () => {}) {
-  let buf = ''; let result = null; let text = ''; let sawPartial = false; let dropping = false;
+  let buf = ''; let result = null; let text = ''; let sawPartial = false; let dropping = false; let sessionId = null;
   const toolSeen = new Set();
   const emit = (e) => { try { onDelta(e); } catch (_) { /* a broken listener must not stop the run */ } };
   const tool = (name, id) => {
@@ -20,6 +21,7 @@ function createStreamParser(onDelta = () => {}) {
     s = s.trim(); if (!s) return;
     let o; try { o = JSON.parse(s); } catch (_) { return; }
     if (!o || typeof o !== 'object') return;
+    if (typeof o.session_id === 'string' && SESSION_RE.test(o.session_id) && (o.type === 'system' || o.type === 'result' || !sessionId)) sessionId = o.session_id;
     if (o.type === 'stream_event' && o.event) {
       const e = o.event;
       if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') { sawPartial = true; addText(e.delta.text); }
@@ -43,6 +45,7 @@ function createStreamParser(onDelta = () => {}) {
     end() { if (buf && !dropping) line(buf); buf = ''; return { result, text }; },
     get result() { return result; },
     get text() { return text; },
+    get sessionId() { return sessionId; },
   };
 }
 
@@ -64,4 +67,4 @@ function createActionsFilter(onDelta) {
   };
 }
 
-module.exports = { createStreamParser, createActionsFilter };
+module.exports = { createStreamParser, createActionsFilter, SESSION_RE };

@@ -142,6 +142,21 @@ function knownSkill(rootDir, name) {
     .find((s) => s.folder === n || s.name === n) || null;
 }
 
+// Assigned skills injected into an agent prompt: [{name, text}] read from the existing SKILL.md files only (realpath-checked by
+// searchSkills), each capped at perCap chars and all of them at totalCap; unknown names are skipped.
+function skillTexts(rootDir, names, { perCap = 6000, totalCap = 16000 } = {}) {
+  const out = []; let used = 0;
+  let rootReal; try { rootReal = fs.realpathSync(rootDir); } catch { return out; }
+  for (const n of (Array.isArray(names) ? names : []).slice(0, 50)) {
+    if (used >= totalCap) break;
+    const k = typeof n === 'string' ? knownSkill(rootDir, n) : null; if (!k) continue;
+    let text; try { const real = fs.realpathSync(path.join(rootReal, k.path)); if (!real.startsWith(rootReal + path.sep)) continue; text = fs.readFileSync(real, 'utf-8'); } catch { continue; }
+    text = text.replace(/\r\n/g, '\n').slice(0, Math.min(perCap, totalCap - used));
+    used += text.length; out.push({ name: k.folder, text });
+  }
+  return out;
+}
+
 function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
   const skillsDir = () => path.join(ROOT, 'skills');
   const logFile = () => path.join(DATA, 'skill-installs.jsonl');
@@ -244,6 +259,6 @@ function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
     return errors.length ? { ok: false, errors } : { ok: true, skills: out };
   }
 
-  return { install, remove, create, catalog, list, normalizeUrl, search, validateAssignment };
+  return { install, remove, create, catalog, list, normalizeUrl, search, validateAssignment, texts: (names, opts) => skillTexts(ROOT, names, opts) };
 }
-module.exports = { createSkills, normalizeUrl, parseFrontmatter, searchSkills, knownSkill, RISKY_RE, BAD_KEYS, MAX_BYTES };
+module.exports = { createSkills, normalizeUrl, parseFrontmatter, searchSkills, knownSkill, skillTexts, RISKY_RE, BAD_KEYS, MAX_BYTES };
