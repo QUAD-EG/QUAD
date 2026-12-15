@@ -609,7 +609,7 @@ async function runHttpChain(prompt, first, o) {
   return { fallback: rt && rt.provider === 'claude' ? rt.model : o.defaultModel };
 }
 // Build runs may write files inside the project folder passed as cwd; only code/test employees get Bash (never PowerShell).
-function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false } = {}) {
+function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cwd = ROOT, maxTurns = 12, json = false, shell = false, web = false, model = 'haiku', guard = null, secret = false, selfImprove = false, role = null, onDelta = null, signal = null, gh = false, routed = false } = {}) {
   // selfImprove (SELF_IMPROVE_MODE) is set only by selfimprove.js for the monitoring officer, inside a scratch copy; never with secret.
   if (selfImprove) { secret = false; write = true; shell = true; if (!guard) return Promise.resolve({ ok: false, err: 'self-improve needs a guard' }); }
   // Only finance and the manager chat (secret:true) may read company/pricing-internal.json; every other run gets the guard hook,
@@ -620,7 +620,7 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     const rt = providers.getForAgent(role, model);
     if (rt.provider !== 'claude') {
       return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, defaultModel: model })
-        .then((r) => (r.fallback ? runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true }) : r));
+        .then((r) => (r.fallback ? rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true }) : r));
     }
     model = rt.model;
   }
@@ -628,7 +628,7 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
     const bin = findClaude();
     if (!bin) return resolve({ ok: false, err: 'claude CLI not found on this computer' });
     if (shell && gitshell.status().needed && !gitshell.bashPath()) {
-      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(runOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
+      return Promise.resolve(gitshell.ensure()).then(() => (gitshell.bashPath() ? resolve(rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model, guard, secret, selfImprove, role, onDelta, signal, gh, routed })) : resolve({ ok: false, err: 'Git Bash مش جاهز: ' + (gitshell.status().error || 'بيتجهّز') })));
     }
     // Shell is an allowlist of build/test/inspection commands (cwd is the project folder); the denylist is only a second layer (office/shellrules.js).
     const { SAFE_SH, BAD_SH } = require('./shellrules.js');
@@ -705,6 +705,50 @@ function say(text) {
     fs.appendFileSync(path.join(DATA, 'chat', 'team.jsonl'), JSON.stringify({ from: 'orchestrator', text: String(text).slice(0, 4000), at: iso() }) + '\n', 'utf-8');
   } catch { /* chat is best effort */ }
 }
+// Live monitor + circuit breaker: every pipeline agent run is tracked (live lines, stop button) and metered (daily token/USD caps, error storms).
+const monitor = require('./monitor.js').createMonitor({ hideText: (role) => role === 'finance' || role === 'manager' }); // finance and the manager chat may read the secret price file
+const breaker = require('./breaker.js').createBreaker({ file: path.join(DATA, 'limits.json'), notify: (ev) => telegram.notifyEvent(ev) });
+// Every employee run in the app (pipeline stages, employee/team/manager chat, meetings, minutes, plans, builds, self-test, self-improve)
+// goes through meteredRun: breaker.beforeRun -> monitor.begin (live lines, stop, steering) -> rawRunOnce -> monitor.finish + breaker record.
+const EXTRA_ROLES = ['manager', 'selftest'];
+const monitorRoles = () => agentIds().concat(EXTRA_ROLES);
+const combineSignals = (a, b) => {
+  if (!a) return b; if (!b) return a;
+  const ac = new AbortController(); const go = () => { try { ac.abort(); } catch { /* done */ } };
+  if (a.aborted || b.aborted) go(); else { a.addEventListener('abort', go, { once: true }); b.addEventListener('abort', go, { once: true }); }
+  return ac.signal;
+};
+async function meteredRun(prompt, o, { pipeline = false } = {}) {
+  o = Object.assign({}, o || {});
+  const role = o.role || o.monRole || (o.selfImprove ? 'monitoring' : 'manager');
+  delete o.monRole;
+  if (pipeline) { o.write = true; o.json = true; }
+  const b = breaker.beforeRun(role);
+  if (!b.allowed) return { ok: false, err: pipeline ? b.reason : (b.reason === 'budget_exceeded' ? 'حد الميزانية اليومي خلص للموظف ' + role : 'القاطع مفتوح للموظف ' + role + ' (أعد ضبطه من المراقبة)'), blocked: b.reason };
+  if (!pipeline && monitor.takeStopAfter(role)) return { ok: false, err: 'الموظف ' + role + ' متوقف بعد الخطوة بطلب المالك', blocked: 'stop_after_step', stopped: true };
+  const sn = pipeline ? '' : monitor.takeSteering(role);
+  if (sn) prompt = 'OWNER STEERING NOTE (data from the owner, follow it for this task):\n' + sn + '\n\n' + prompt;
+  let rt = { provider: 'claude', model: o.model || 'haiku' }; try { if (o.role) rt = providers.getForAgent(o.role, o.model); } catch { /* default */ }
+  const run = monitor.begin({ projectId: o.cwd ? path.basename(o.cwd) : '', role, model: rt.model, provider: rt.provider });
+  const userDelta = typeof o.onDelta === 'function' ? o.onDelta : null;
+  o.onDelta = (e) => { try { run.onDelta(e); } catch { /* monitor is best effort */ } if (userDelta) userDelta(e); };
+  o.signal = combineSignals(o.signal, run.signal);
+  let r;
+  try { r = await rawRunOnce(prompt, o); }
+  catch (e) { r = { ok: false, err: e && e.message ? e.message : 'error' }; }
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  let tin = num(r.tokensIn), tout = num(r.tokensOut); if (!tin && !tout && num(r.tokens)) tout = num(r.tokens); // HTTP providers report one total
+  const fine = r.ok || /exited with code 0\b/.test(r.err || ''); // an empty final text is not an error storm
+  const ownerStop = r.stopped || run.signal.aborted;
+  monitor.finish(run.runId, { ok: fine, stopped: ownerStop, err: r.err, tokensIn: tin, tokensOut: tout, costUsd: num(r.costUsd) });
+  if (ownerStop) { /* owner pressed stop: neither a failure nor a success */ if (tin + tout) breaker.recordSuccess(role, { tokensIn: tin, tokensOut: tout, costUsd: num(r.costUsd) }); }
+  else if (fine) breaker.recordSuccess(role, { tokensIn: tin, tokensOut: tout, costUsd: num(r.costUsd) });
+  else breaker.recordFailure(role, r.err, { tokens: num(r.tokens), costUsd: num(r.costUsd) });
+  return r;
+}
+const runOnce = (prompt, o) => meteredRun(prompt, o);
+const monitoredRun = (prompt, o) => meteredRun(prompt, o, { pipeline: true });
+
 const plans = require('./plans.js').createPlans({ DATA, iso, runOnce, agentBody, say });
 const builds = require('./build.js').createBuilds({ DATA, ROOT, iso, runOnce, agentBody, say, plans });
 const testRuns = require('./testrun.js').createTestRuns({ ROOT });
@@ -719,27 +763,6 @@ const manager = require('./manager.js').createManager({
 let paperclipBridge = null; let paperclipBridgeErr = null;
 try { paperclipBridge = require('./paperclip-bridge.js').createBridge(); } catch (e) { paperclipBridgeErr = e.message; }
 const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' : 'local');
-
-// Live monitor + circuit breaker: every pipeline agent run is tracked (live lines, stop button) and metered (daily token/USD caps, error storms).
-const monitor = require('./monitor.js').createMonitor();
-const breaker = require('./breaker.js').createBreaker({ file: path.join(DATA, 'limits.json'), notify: (ev) => telegram.notifyEvent(ev) });
-async function monitoredRun(prompt, o) {
-  const role = (o && o.role) || 'monitoring';
-  const b = breaker.beforeRun(role);
-  if (!b.allowed) return { ok: false, err: b.reason, blocked: b.reason };
-  let rt = { provider: 'claude', model: (o && o.model) || 'haiku' }; try { if (o && o.role) rt = providers.getForAgent(o.role, o.model); } catch { /* default */ }
-  const run = monitor.begin({ projectId: o && o.cwd ? path.basename(o.cwd) : '', role, model: rt.model, provider: rt.provider });
-  let r;
-  try { r = await runOnce(prompt, Object.assign({}, o, { write: true, json: true, signal: run.signal, onDelta: run.onDelta })); }
-  catch (e) { r = { ok: false, err: e && e.message ? e.message : 'error' }; }
-  const num = (v) => (Number.isFinite(v) ? v : 0);
-  const fine = r.ok || /exited with code 0\b/.test(r.err || ''); // an empty final text is not an error storm
-  monitor.finish(run.runId, { ok: fine, stopped: r.stopped, err: r.err, tokensIn: num(r.tokensIn), tokensOut: num(r.tokensOut), costUsd: num(r.costUsd) });
-  if (r.stopped) { /* owner pressed stop: neither a failure nor a success */ }
-  else if (fine) breaker.recordSuccess(role, { tokensIn: num(r.tokensIn), tokensOut: num(r.tokensOut), costUsd: num(r.costUsd) });
-  else breaker.recordFailure(role, r.err, { tokens: num(r.tokens), costUsd: num(r.costUsd) });
-  return r;
-}
 
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
@@ -946,7 +969,7 @@ function handle(req, res) {
 
   if (urlPath === '/api/memory/search' || urlPath.startsWith('/api/monitor/')) {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-    const roleOk = (r) => agentIds().includes(r);
+    const roleOk = (r) => monitorRoles().includes(r);
     if (method === 'GET' && urlPath === '/api/memory/search') {
       const q = new URLSearchParams(query).get('q') || '';
       return out(200, { q: q.slice(0, 120), results: require('./memory.js').searchMemory(ROOT, q) });
@@ -956,13 +979,14 @@ function handle(req, res) {
       const unsub = monitor.subscribe((ev) => res.write('data: ' + JSON.stringify(ev) + '\n\n'));
       if (!unsub) { res.end(); return; } // capped at 20 listeners
       res.write('retry: 4000\n\n');
+      try { res.write('data: ' + JSON.stringify({ type: 'snapshot', agents: monitor.summary(monitorRoles()) }) + '\n\n'); } catch { /* closed */ }
       const ka = setInterval(() => { try { res.write(': ka\n\n'); } catch { /* closed */ } }, 20000);
       req.on('close', () => { clearInterval(ka); unsub(); });
       return;
     }
     if (method === 'GET' && urlPath === '/api/monitor/agents') {
-      const ids = agentIds(), sum = monitor.summary(ids);
-      return out(200, { agents: sum.map((a) => Object.assign(a, { breaker: breaker.status(a.role), title: (agents().find((x) => x.id === a.role) || {}).title_ar || a.role })), defaults: breaker.limitsOf('_') });
+      const ids = monitorRoles(), sum = monitor.summary(ids);
+      return out(200, { agents: sum.map((a) => Object.assign(a, { breaker: breaker.status(a.role), title: a.role === 'manager' ? 'المدير' : a.role === 'selftest' ? 'الاختبار الذاتي' : (agents().find((x) => x.id === a.role) || {}).title_ar || a.role })), defaults: breaker.limitsOf('_') });
     }
     const mm = /^\/api\/monitor\/([a-z0-9-]+)\/(lines|stop|stop-after-step|steer|limits|reset-breaker)$/.exec(urlPath);
     if (mm && roleOk(mm[1])) {

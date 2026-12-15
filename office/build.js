@@ -53,7 +53,7 @@ function createBuilds({ DATA, ROOT, iso, runOnce, agentBody, say, plans }) {
         stepLog(step, 'attempt ' + attempt + ' by ' + step.assignee);
         save(b);
         const r = await runOnce(stagePrompt(stage, step.assignee, plan, projPath),
-          { write: true, cwd: projPath, timeoutMs: 600000, maxTurns: 30 });
+          { write: true, cwd: projPath, timeoutMs: 600000, maxTurns: 30, monRole: step.assignee });
         ok = r.ok && /"status"\s*:\s*"done"/.test(r.text || '');
         stepLog(step, ok ? 'done' : 'attempt ' + attempt + ' failed: ' + (r.ok ? 'no done status' : r.err));
         save(b);

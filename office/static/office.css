@@ -438,3 +438,4 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .mon-ctrl .danger{background:#7f1d1d;color:#fff}.mon-ctrl .warn{background:#92400e;color:#fff}
 .mon-hit{background:var(--fld);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}.mon-hit p{margin:6px 0}
 .mon-msg{color:var(--t2)}.mon-o3{margin-inline-start:6px}
+.mon-chip{display:block;color:var(--t2);margin-top:2px}

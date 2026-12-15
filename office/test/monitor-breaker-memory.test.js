@@ -109,7 +109,7 @@ test('HTTP: /api/monitor/* and /api/memory/search', async (t) => {
   assert.ok(/Serving on/.test(log), log);
 
   const ag = await req(port, 'GET', '/api/monitor/agents'); assert.strictEqual(ag.status, 200);
-  const j = JSON.parse(ag.body); assert.strictEqual(j.agents.length, 15);
+  const j = JSON.parse(ag.body); assert.strictEqual(j.agents.length, 17); // 15 employees + manager + selftest
   assert.ok(j.agents.every((a) => a.breaker && a.breaker.circuitOpen === false && a.status === 'idle'));
   assert.strictEqual(ag.headers['cache-control'], 'no-store'); assert.strictEqual(ag.headers['x-content-type-options'], 'nosniff');
 
@@ -136,7 +136,7 @@ test('HTTP: /api/monitor/* and /api/memory/search', async (t) => {
     const r = http.request({ host: '127.0.0.1', port, path: '/api/monitor/stream' }, (res) => {
       assert.match(res.headers['content-type'], /text\/event-stream/);
       res.setEncoding('utf8'); let buf = '';
-      res.on('data', (d) => { buf += d; if (/data: /.test(buf)) { r.destroy(); resolve(buf); } });
+      res.on('data', (d) => { buf += d; if (/"type":"state"/.test(buf)) { r.destroy(); resolve(buf); } });
       req(port, 'POST', '/api/monitor/qa/steer', JSON.stringify({ note: 'hi' }));
     }); r.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); }); r.end();
   });
