@@ -37,7 +37,7 @@ function createOpencodeCli({ dataDir, env = process.env, platform = process.plat
   }
   function locate(force = false) {
     if (found !== undefined && !force) return found;
-    found = candidates().find((p) => nameOk(p) && isFile(p)) || null;
+    found = candidates().find((p) => nameOk(p) && !/[\u0000-\u001f"|&<>^%]/.test(p) && isFile(p)) || null;
     return found;
   }
   function setPath(p) {
