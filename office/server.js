@@ -702,7 +702,7 @@ function say(text) {
   } catch { /* chat is best effort */ }
 }
 // Live monitor + circuit breaker: every pipeline agent run is tracked (live lines, stop button) and metered (daily token/USD caps, error storms).
-const monitor = require('./monitor.js').createMonitor();
+const monitor = require('./monitor.js').createMonitor({ hideText: (role) => role === 'finance' || role === 'manager' }); // finance and the manager chat may read the secret price file
 const breaker = require('./breaker.js').createBreaker({ file: path.join(DATA, 'limits.json'), notify: (ev) => telegram.notifyEvent(ev) });
 // Every employee run in the app (pipeline stages, employee/team/manager chat, meetings, minutes, plans, builds, self-test, self-improve)
 // goes through meteredRun: breaker.beforeRun -> monitor.begin (live lines, stop, steering) -> rawRunOnce -> monitor.finish + breaker record.
