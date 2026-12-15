@@ -13,6 +13,30 @@ const DEFAULTS = { playwright: false, context7: false, figma: true, ghClientRepo
 const ROLE_SERVERS = { qa: ['playwright'], uiux: ['playwright', 'figma'], architecture: ['context7'], backend: ['context7'], frontend: ['context7', 'figma'] };
 const FIGMA_RE = /^[^\s\u0000-\u001f\u007f]{8,300}$/;
 const ROLE_RE = /^[a-z][a-z0-9-]{1,30}$/;
+const AGENT_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/; // same as hive.js idOk
+// Every tool the coordinator may assign to a hired agent. kind mcp = a server in office/data/mcp-<id>.json;
+// kind cli = a command the employee shell may run under office/guard.js rules (never an MCP server).
+const TOOL_CATALOG = Object.freeze({
+  playwright: { kind: 'mcp', roles: ['qa', 'uiux'], rule: 'Browser checks of the local preview only; screenshots go to qa/screenshots or uiux/screenshots.' },
+  context7: { kind: 'mcp', roles: ['architecture', 'backend', 'frontend'], rule: 'Library documentation lookup only (read-only).' },
+  figma: { kind: 'mcp', roles: ['uiux', 'frontend'], rule: 'Reads Figma files with the owner token (stored encrypted, never shown); needs a saved token.' },
+  gh: { kind: 'cli', roles: ['devops'], rule: 'Client repo export only after the owner approval: `cd deliverable && ... gh repo create <approved-name> --private --source=. --push`; no other gh command, never public, never git push.' },
+  sqlite3: { kind: 'cli', roles: ['database', 'backend', 'qa'], rule: 'Verification only: `sqlite3 -readonly <relative.db> .tables|.schema`; apply/test migrations with a node script.' },
+  psql: { kind: 'cli', roles: ['database', 'backend', 'qa'], rule: 'Verification only: `psql --version`; no -c, no hosts or URLs; apply/test migrations with a node script.' },
+});
+const TOOL_NAMES = Object.keys(TOOL_CATALOG);
+// The preset role that scopes a roster agent: its template (preset), else its id when that is a known role.
+const KNOWN_ROLES = new Set(Object.values(TOOL_CATALOG).flatMap((t) => t.roles).concat(Object.keys(ROLE_SERVERS)));
+function agentPreset(agent) {
+  if (!agent || typeof agent !== 'object') return '';
+  for (const k of [agent.preset, agent.template, agent.id]) if (typeof k === 'string' && ROLE_RE.test(k) && KNOWN_ROLES.has(k)) return k;
+  return '';
+}
+function allowedTools(agent) {
+  if (!agent || agent.id === 'coordinator' || agent.isCoordinator || agent.canExecute === false) return [];
+  const role = agentPreset(agent);
+  return role ? TOOL_NAMES.filter((t) => TOOL_CATALOG[t].roles.includes(role)) : [];
+}
 
 const mask = (t) => (t ? 'fig••••' : '');
 
@@ -79,6 +103,47 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
     let cenv = {}; if (custom) { try { cenv = custom.serversFor(role).env; } catch { cenv = {}; } }
     return names.length ? { file, names, env: Object.assign({}, cenv, names.includes('figma') ? { FIGMA_API_KEY: readFigma() } : {}) } : null;
   }
+  // ---- hired agents (roster): scoped by preset role AND the tools the coordinator assigned ----
+  // Validates an assignment; returns { ok, tools } or { ok:false, errors }.
+  function validateAgentTools(agent, list) {
+    if (!agent || !AGENT_RE.test(String(agent.id || ''))) return { ok: false, errors: ['unknown agent'] };
+    if (agent.id === 'coordinator' || agent.isCoordinator) return { ok: false, errors: ['the coordinator never gets tools'] };
+    if (!Array.isArray(list) || list.length > TOOL_NAMES.length) return { ok: false, errors: ['tools must be a list'] };
+    const allowed = allowedTools(agent), out = [], errors = [];
+    for (const t of list) {
+      if (typeof t !== 'string' || !TOOL_CATALOG[t]) { errors.push('unknown tool: ' + String(t).slice(0, 30)); continue; }
+      if (!allowed.includes(t)) { errors.push(`${t} is not allowed for this role (${agentPreset(agent) || 'no preset'})`); continue; }
+      if (!out.includes(t)) out.push(t);
+    }
+    return errors.length ? { ok: false, errors } : { ok: true, tools: out };
+  }
+  // What one agent actually gets now: assigned ∩ allowed for its preset ∩ enabled (figma: + saved token; gh: + ghClientRepo toggle).
+  function agentScope(agent) {
+    const allowed = allowedTools(agent), tg = toggles(), hasFig = !!readFigma();
+    const assigned = Array.isArray(agent && agent.tools) ? agent.tools.filter((t) => allowed.includes(t)) : [];
+    const effective = assigned.filter((t) => (t === 'figma' ? tg.figma && hasFig : t === 'gh' ? tg.ghClientRepo === true : TOOL_CATALOG[t].kind === 'mcp' ? tg[t] === true : true));
+    return { id: agent && agent.id, preset: agentPreset(agent), allowed, assigned, effective, rules: effective.map((t) => t + ': ' + TOOL_CATALOG[t].rule) };
+  }
+  const agentConfigPath = (id) => path.join(dataDir, 'mcp-' + id + '.json');
+  // Writes office/data/mcp-<id>.json (always, even empty, so a stale file never grants old servers) and returns
+  // { file, names, env, cli, gh, rules } when the agent has MCP servers or CLI tools; null otherwise.
+  function configForAgent(agent) {
+    if (!agent || !AGENT_RE.test(String(agent.id || '')) || agent.id.length > 40) return null;
+    const file = agentConfigPath(agent.id);
+    const sc = agentScope(agent), role = sc.preset;
+    const servers = {}, defs = serverDefs(role);
+    for (const t of sc.effective) if (TOOL_CATALOG[t].kind === 'mcp') { const d = defs[t](); if (d) servers[t] = d; }
+    let cenv = {};
+    if (custom && agent.id !== 'coordinator' && !agent.isCoordinator && agent.canExecute !== false) { // owner connections ticked for the preset role or for this agent id
+      for (const key of new Set([role, agent.id].filter(Boolean))) { try { const c = custom.serversFor(key); Object.assign(servers, c.servers); Object.assign(cenv, c.env); } catch { /* ignore broken custom list */ } }
+    }
+    atomic(file, JSON.stringify({ mcpServers: servers }, null, 2) + '\n');
+    const names = Object.keys(servers), cli = sc.effective.filter((t) => TOOL_CATALOG[t].kind === 'cli');
+    if (!names.length && !cli.length) return null;
+    return { file, names, env: Object.assign({}, cenv, names.includes('figma') ? { FIGMA_API_KEY: readFigma() } : {}), cli, gh: cli.includes('gh'), rules: sc.rules };
+  }
+  const catalog = () => TOOL_NAMES.map((n) => ({ name: n, kind: TOOL_CATALOG[n].kind, roles: TOOL_CATALOG[n].roles.slice(), rule: TOOL_CATALOG[n].rule }));
+
   function probe(cmd, args, timeout = 2500) {
     return new Promise((resolve) => {
       let done = false; const fin = (v) => { if (!done) { done = true; resolve(v); } };
@@ -94,6 +159,7 @@ function createMcpRegistry({ dataDir, platform = process.platform, exec, execFil
     const t = readFigma();
     return { toggles: toggles(), hasFigmaToken: !!t, reenter: !t && store.legacy() ? LEGACY_MESSAGE : '', maskedFigmaToken: mask(t), availability: await availability() };
   }
-  return { toggles, setToggles, setFigmaToken, deleteFigmaToken, serversFor, configFor, configPath, status, availability, hasFigmaToken: () => !!readFigma() };
+  return { toggles, setToggles, setFigmaToken, deleteFigmaToken, serversFor, configFor, configPath, status, availability, hasFigmaToken: () => !!readFigma(),
+    catalog, validateAgentTools, agentScope, configForAgent, agentConfigPath };
 }
-module.exports = { createMcpRegistry, ROLE_SERVERS, TOGGLES };
+module.exports = { createMcpRegistry, ROLE_SERVERS, TOGGLES, TOOL_CATALOG, agentPreset, allowedTools };

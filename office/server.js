@@ -592,7 +592,7 @@ const deliver = require('./deliver.js');
 process.on('exit', () => { try { preview.stop(); } catch { /* best effort */ } });
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { preview.stop(); } catch { /* best effort */ } process.exit(0); });
 const SHOT_RE = /^[\w][\w.-]{0,100}\.png$/i;
-const connections = require('./connections.js').createConnections({ dataDir: DATA });
+const connections = require('./connections.js').createConnections({ dataDir: DATA, agentIds: () => rosterStore.list().filter((a) => !a.isCoordinator).map((a) => a.id) });
 const mcpReg = require('./mcp.js').createMcpRegistry({ dataDir: DATA, custom: connections });
 const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js');
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
@@ -655,7 +655,11 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
     let denied = write ? (selfImprove ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : shell ? 'PowerShell,NotebookEdit,Agent,Task,' + BAD_SH : 'Bash,PowerShell,NotebookEdit,Agent,Task') : 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Task';
     if (!secret) denied += ',Read(**/pricing-internal.json),Edit(**/pricing-internal.json)';
     // Project-scoped MCP (office/data/mcp-<role>.json): only for the role's enabled servers, never global config; employees only.
-    let mcp = null; if (role && guard && !selfImprove && !secret) { try { mcp = mcpReg.configFor(role); } catch { mcp = null; } }
+    // A hired agent that is not one of the preset pipeline roles gets office/data/mcp-<id>.json: its assigned tools within its preset's scope.
+    let mcp = null; if (role && guard && !selfImprove && !secret) {
+      try { const hired = role !== 'coordinator' && !AGENT_IDS.includes(role) ? rosterStore.get(role) : null; mcp = hired ? mcpReg.configForAgent(hired) : mcpReg.configFor(role); } catch { mcp = null; }
+      if (mcp && !(mcp.names || []).length) mcp = null; // CLI-only scope: no --mcp-config flag (the guard rules still apply)
+    }
     const allowedAll = mcp ? allowed + ',' + mcp.names.map((n) => 'mcp__' + n).join(',') : allowed;
     const args = ['-p', '--model', MODELS.includes(model) ? model : 'haiku', '--allowedTools', allowedAll, '--disallowedTools', denied,
       '--permission-mode', 'dontAsk', '--strict-mcp-config'].concat(mcp ? ['--mcp-config', mcp.file] : []).concat([
@@ -1002,10 +1006,35 @@ function handle(req, res) {
     if (method === 'GET' && urlPath === '/api/hive/events') return out(200, hiveBus.events(100));
     if (method === 'POST' || method === 'DELETE') {
       if (isRemoteReq) return out(403, { errors: ['local only'] });
-      if (method === 'POST' && urlPath === '/api/roster') return readBody(req, res, (d) => { const r = rosterStore.hire(isObj(d) ? d : {}); out(r.ok ? 200 : 400, r); });
+      if (method === 'POST' && urlPath === '/api/roster') return readBody(req, res, (d) => {
+        const spec = Object.assign({}, isObj(d) ? d : {});
+        if (has(spec, 'skills')) { const v = skills.validateAssignment(spec.skills); if (!v.ok) return out(400, { ok: false, errors: v.errors }); spec.skills = v.skills; }
+        if (has(spec, 'tools')) { const v = mcpReg.validateAgentTools({ id: String(spec.id || '').toLowerCase(), preset: spec.template }, spec.tools); if (!v.ok) return out(400, { ok: false, errors: v.errors }); spec.tools = v.tools; }
+        const r = rosterStore.hire(spec); out(r.ok ? 200 : 400, r);
+      });
       const rm = /^\/api\/roster\/([a-z0-9-]+)(\/update)?$/.exec(urlPath);
       if (rm && method === 'DELETE' && !rm[2]) { const r = rosterStore.fire(rm[1]); return out(r.ok ? 200 : 400, r); }
-      if (rm && method === 'POST' && rm[2]) return readBody(req, res, (d) => { const r = rosterStore.update(rm[1], isObj(d) ? d : {}); out(r.ok ? 200 : 400, r); });
+      if (rm && method === 'POST' && rm[2]) return readBody(req, res, (d) => {
+        const patch = Object.assign({}, isObj(d) ? d : {}), agent = rosterStore.get(rm[1]);
+        // skills/tools go through the same checks as the dedicated routes below
+        if (agent && has(patch, 'skills')) { const v = skills.validateAssignment(patch.skills); if (!v.ok) return out(400, { ok: false, errors: v.errors }); patch.skills = v.skills; }
+        if (agent && has(patch, 'tools')) { const v = mcpReg.validateAgentTools(agent, patch.tools); if (!v.ok) return out(400, { ok: false, errors: v.errors }); patch.tools = v.tools; }
+        const r = rosterStore.update(rm[1], patch); out(r.ok ? 200 : 400, r);
+      });
+      // Assign skills (existing SKILL.md only) or tools (scoped by the agent's preset role, office/mcp.js) to one roster agent.
+      const am = /^\/api\/roster\/([a-z0-9-]+)\/(skills|tools)$/.exec(urlPath);
+      if (am && method === 'POST') return readBody(req, res, (d) => {
+        const agent = rosterStore.get(am[1]);
+        if (!agent) return out(404, { ok: false, errors: ['unknown agent'] });
+        const list = isObj(d) ? d[am[2]] : undefined;
+        const v = am[2] === 'skills' ? skills.validateAssignment(list) : mcpReg.validateAgentTools(agent, list);
+        if (!v.ok) return out(400, { ok: false, errors: v.errors });
+        const r = rosterStore.update(agent.id, { [am[2]]: v[am[2]] });
+        if (!r.ok) return out(400, r);
+        if (am[2] === 'skills') return out(200, { ok: true, agent: r.agent });
+        let scope = null; try { mcpReg.configForAgent(r.agent); scope = mcpReg.agentScope(r.agent); } catch { /* config is rewritten before each run anyway */ }
+        return out(200, { ok: true, agent: r.agent, scope });
+      });
       if (method === 'POST' && urlPath === '/api/hive/deliver') return out(200, { delivered: hiveBus.deliver() });
     }
     return out(404, { errors: ['not found'] });
@@ -1084,6 +1113,7 @@ function handle(req, res) {
     const note = (t) => { try { chatAppend('team', 'system', t); } catch { /* best effort */ } };
     if (method === 'GET' && urlPath === '/api/connections') return out(200, { connections: connections.list(), permissions: connections.permissions(), roles: require('./connections.js').ROLES, builtin: mcpReg.toggles(), guardrails: ['أي أداة بتبعت أو تنشر أو تدفع أو تمسح بتتمنع (مسودة بس لحد موافقتك)', 'الـ API للقراءة فقط (GET)', 'الموضوعات الممنوعة بتتمنع'] });
     if (method === 'GET' && urlPath === '/api/skills/catalog') return out(200, { skills: skills.catalog() });
+    if (method === 'GET' && urlPath === '/api/skills/search') { const q = new URLSearchParams(query).get('q') || ''; return out(200, { q: q.slice(0, 120), results: skills.search(q) }); }
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (method === 'POST' && urlPath === '/api/connections') return readBody(req, res, (d) => { const r = connections.add(isObj(d) ? d : {}); if (!r.ok) return fail(r); note(`ربط جديد: ${r.connection.name} (${r.connection.kind})`); return out(200, r); });
     { const m = /^\/api\/connections\/([a-z][a-z0-9]{1,23})$/.exec(urlPath);
@@ -1096,7 +1126,8 @@ function handle(req, res) {
   }
   if (urlPath === '/api/tools/status' || urlPath === '/api/tools/config' || urlPath === '/api/tools/figma-token') {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store' });
-    if (method === 'GET' && urlPath === '/api/tools/status') return mcpReg.status().then((v) => out(200, v), () => out(500, { errors: ['status failed'] }));
+    const withAgents = (v) => Object.assign(v, { catalog: mcpReg.catalog(), agents: rosterStore.list().filter((a) => !a.isCoordinator).map((a) => mcpReg.agentScope(a)) });
+    if (method === 'GET' && urlPath === '/api/tools/status') return mcpReg.status().then((v) => out(200, withAgents(v)), () => out(500, { errors: ['status failed'] }));
     if (isRemoteReq) return out(403, { errors: ['local only'] });
     if (method === 'POST' && urlPath === '/api/tools/config') return readBody(req, res, (d) => {
       const body = isObj(d) ? d : {};

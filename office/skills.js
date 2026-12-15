@@ -56,11 +56,90 @@ function parseFrontmatter(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   if (!m) return null;
   const fm = {};
+  let block = null; // YAML block scalar (key: > or |): the indented lines that follow are its value
   for (const line of m[1].split(/\r?\n/)) {
+    if (block && /^\s+\S/.test(line)) { fm[block] = (fm[block] ? fm[block] + ' ' : '') + line.trim(); continue; }
+    block = null;
     const k = /^([A-Za-z_-]+):\s*(.*)$/.exec(line);
-    if (k) fm[k[1].toLowerCase()] = k[2].replace(/^["']|["']$/g, '').trim();
+    if (!k) continue;
+    const key = k[1].toLowerCase(), v = k[2].trim();
+    if (/^[>|][+-]?$/.test(v)) { fm[key] = ''; block = key; continue; }
+    fm[key] = v.replace(/^["']|["']$/g, '').trim();
   }
   return fm;
+}
+
+// ---- search (Arabic + English) over skills/**/SKILL.md and .claude/skills/*/SKILL.md ----
+// Every file is realpath-bounded inside its base folder (a symlink escaping it is ignored); read-only, never executes anything.
+const MAX_SEARCH = 50;
+const MAX_SKILL_FILE = 256 * 1024;
+const normText = (s) => String(s).toLowerCase().replace(/[\u064b-\u0670\u065f\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0629/g, '\u0647').replace(/\u0649/g, '\u064a');
+const queryWords = (q) => Array.from(new Set(normText(String(q || '').slice(0, 120)).split(/[\s,.;:!?\u061f\u060c"'()\[\]{}\/\\]+/).filter((w) => w.length >= 2))).slice(0, 8);
+
+function skillFiles(rootDir) {
+  const out = [];
+  const ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
+  const walk = (base, dir, depth, source) => {
+    for (const e of ls(dir)) {
+      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const p = path.join(dir, e.name);
+      if (e.isFile() && e.name === 'SKILL.md') out.push({ file: p, base, source });
+      else if (e.isDirectory() && depth < 4) walk(base, p, depth + 1, source);
+    }
+  };
+  const sk = path.join(rootDir, 'skills');
+  walk(sk, sk, 0, 'skills');
+  const cs = path.join(rootDir, '.claude', 'skills');
+  for (const e of ls(cs)) if (e.isDirectory() && !e.name.startsWith('.')) out.push({ file: path.join(cs, e.name, 'SKILL.md'), base: cs, source: 'claude' });
+  return out;
+}
+
+// [{ name, description, path, source, score, snippet }] best first; an empty query lists every skill (by name).
+function searchSkills(rootDir, query, opts = {}) {
+  const limit = Math.min(MAX_SEARCH, Math.max(1, opts.limit || MAX_SEARCH));
+  const words = queryWords(query);
+  if (String(query || '').trim() && !words.length) return [];
+  let rootReal; try { rootReal = fs.realpathSync(rootDir); } catch { return []; }
+  const hits = [], seen = new Set();
+  for (const { file, base, source } of skillFiles(rootDir)) {
+    let real, baseReal;
+    try { real = fs.realpathSync(file); baseReal = fs.realpathSync(base); } catch { continue; }
+    if (!real.startsWith(baseReal + path.sep) || !real.startsWith(rootReal + path.sep) || seen.has(real)) continue;
+    let text; try { const st = fs.statSync(real); if (!st.isFile() || st.size > MAX_SKILL_FILE) continue; text = fs.readFileSync(real, 'utf-8'); } catch { continue; }
+    if (text.includes('\u0000')) continue;
+    seen.add(real);
+    const rel = path.relative(rootReal, real).split(path.sep).join('/');
+    const fm = parseFrontmatter(text) || {};
+    const folder = path.basename(path.dirname(real));
+    const name = String(fm.name || folder).slice(0, 64);
+    const description = String(fm.description || '').slice(0, 300);
+    const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+    let score = 0, snippet = '';
+    if (words.length) {
+      const nName = normText(name + ' ' + folder), nDesc = normText(description);
+      for (const w of words) {
+        if (nName.includes(w)) score += 5;
+        if (nDesc.includes(w)) score += 3;
+      }
+      for (const ln of body.split(/\r?\n/)) {
+        const n = normText(ln); let s = 0;
+        for (const w of words) if (n.includes(w)) s++;
+        if (s) { score += s; if (!snippet) snippet = ln.trim().slice(0, 200); }
+      }
+      if (!score) continue;
+    }
+    hits.push({ name, folder, description, path: rel, source, score, snippet });
+  }
+  hits.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+  return hits.slice(0, limit);
+}
+
+// Skill names an agent may be given: the folder name (or frontmatter name) of an existing SKILL.md.
+function knownSkill(rootDir, name) {
+  const n = String(name || '').trim();
+  if (!n || n.length > 80) return null;
+  return searchSkills(rootDir, '', { limit: MAX_SEARCH }).concat(searchSkills(rootDir, n, { limit: MAX_SEARCH }))
+    .find((s) => s.folder === n || s.name === n) || null;
 }
 
 function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
@@ -151,6 +230,20 @@ function createSkills({ ROOT, DATA, iso, forbidden, fetchText = httpsGet }) {
     return { ok: true, name: n };
   }
 
-  return { install, remove, create, catalog, list, normalizeUrl };
+  const search = (q, opts) => searchSkills(ROOT, q, opts);
+  // Validates a skill list for one agent (roster): unique, existing skills only, max 50.
+  function validateAssignment(names) {
+    if (!Array.isArray(names)) return { ok: false, errors: ['skills لازم تكون list'] };
+    if (names.length > 50) return { ok: false, errors: ['أقصى عدد 50 skill'] };
+    const out = [], errors = [];
+    for (const n of names) {
+      const k = typeof n === 'string' ? knownSkill(ROOT, n) : null;
+      if (!k) { errors.push('skill مش موجود: ' + String(n).slice(0, 64)); continue; }
+      if (!out.includes(k.folder)) out.push(k.folder);
+    }
+    return errors.length ? { ok: false, errors } : { ok: true, skills: out };
+  }
+
+  return { install, remove, create, catalog, list, normalizeUrl, search, validateAssignment };
 }
-module.exports = { createSkills, normalizeUrl, parseFrontmatter, RISKY_RE };
+module.exports = { createSkills, normalizeUrl, parseFrontmatter, searchSkills, knownSkill, RISKY_RE, BAD_KEYS, MAX_BYTES };

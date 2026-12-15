@@ -33,6 +33,8 @@ const clean = (a) => ({
   isCoordinator: a.id === 'coordinator', canExecute: a.id !== 'coordinator' && a.canExecute !== false,
   provider: PROVIDERS.includes(a.provider) ? a.provider : 'claude', model: MODELS.includes(a.model) ? a.model : 'sonnet',
   skills: strList(a.skills), tools: strList(a.tools), deskIndex: Number.isInteger(a.deskIndex) && a.deskIndex >= 0 && a.deskIndex < MAX_DESKS ? a.deskIndex : 0,
+  // preset = the templates/roles/<preset>.md the agent was hired from; it scopes which MCP/CLI tools it may be given (office/mcp.js).
+  ...(a.id !== 'coordinator' && idOk(a.preset) ? { preset: a.preset } : {}),
 });
 
 function createRoster({ ROOT, DATA = path.join(ROOT, 'office', 'data'), hive, emit = () => {}, agentsDir = path.join(ROOT, '.claude', 'agents') }) {
@@ -90,7 +92,7 @@ function createRoster({ ROOT, DATA = path.join(ROOT, 'office', 'data'), hive, em
     // No model given: keep the preset's own model (never upgrade a haiku role to sonnet on our own).
     let model = spec.model;
     if (!MODELS.includes(model) && spec.template) { try { const m = /^model:\s*(\w+)/m.exec(fs.readFileSync(path.join(ROOT, 'templates', 'roles', spec.template + '.md'), 'utf-8')); if (m && MODELS.includes(m[1])) model = m[1]; } catch { /* default */ } }
-    const a = clean({ id, name: spec.name || id, role: spec.role || '', canExecute: true, provider: spec.provider, model, skills: spec.skills, tools: spec.tools, deskIndex: desk });
+    const a = clean({ id, name: spec.name || id, role: spec.role || '', canExecute: true, provider: spec.provider, model, skills: spec.skills, tools: spec.tools, deskIndex: desk, preset: spec.template });
     hive.ensureAgent(id); agentFile(a, spec.template);
     arr.push(a); save(arr); notify('hired', a);
     return { ok: true, agent: a };
