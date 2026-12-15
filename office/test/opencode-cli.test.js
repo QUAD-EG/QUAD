@@ -31,7 +31,7 @@ const mk = (env, dir = tmp()) => createOpencodeCli({ dataDir: dir, env });
 
 test('not installed: detect says missing and run fails cleanly', { skip: !posix }, async () => {
   const c = mk({ PATH: tmp(), HOME: tmp() });
-  assert.deepEqual(await c.detect(), { ok: true, found: false });
+  const dd = await c.detect(); assert.equal(dd.found, false); assert.ok(dd.reason && Array.isArray(dd.steps) && dd.steps.length > 5);
   assert.equal(c.available(), false);
   const r = await c.run({ model: 'a/b', prompt: 'hi' });
   assert.equal(r.ok, false); assert.match(r.err, /not found/);
