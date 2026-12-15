@@ -121,6 +121,7 @@ function createCoordinator(deps) {
   const ASKME = path.join(DATA, 'askme.json');
   const active = new Map(); // channel -> { id, abort() } of the reply being streamed right now
   const agentChains = new Map(); // agent id -> promise chain (one dispatched task at a time per agent)
+  const liveTasks = new Set(); // task ids dispatched in this process (queued or running); a 'doing' task left by a restart can be dispatched again
   const uid = (p) => p + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
   const isCoordCh = (ch) => COORD_CHANNELS.includes(ch);
   const hired = (id) => { try { const a = roster.get(id); return a && !a.isCoordinator && a.canExecute !== false ? a : null; } catch { return null; } };
@@ -177,7 +178,8 @@ function createCoordinator(deps) {
     if (screen(a.name, a.role)) return '✖ ' + REFUSED;
     const spec = { id, name: txt(a.name, 60) || id, role: txt(a.role, 120), provider: typeof a.provider === 'string' ? a.provider : undefined };
     if (typeof a.template === 'string' && a.template) spec.template = a.template;
-    if (a.model === 'haiku') spec.model = 'haiku'; // never upgrade a model on our own: only a cheaper choice is taken from the model
+    // never upgrade a model on our own: only a cheaper choice is taken from the model; a blank hire (no preset) runs on Haiku
+    if (a.model === 'haiku' || !spec.template) spec.model = 'haiku';
     if (a.skills !== undefined) { const k = skills(); const v = k ? k.validateAssignment(a.skills) : { ok: false, errors: ['skills مش متاحة'] }; if (!v.ok) return '✖ ' + v.errors.join('، '); spec.skills = v.skills; }
     if (a.tools !== undefined) { const m = mcp(); const v = m ? m.validateAgentTools({ id, preset: spec.template }, a.tools) : { ok: false, errors: ['الأدوات مش متاحة'] }; if (!v.ok) return '✖ ' + v.errors.join('، '); spec.tools = v.tools; }
     const r = roster.hire(spec);
@@ -230,7 +232,7 @@ function createCoordinator(deps) {
     if (typeof a.taskId === 'string' && a.taskId) {
       task = hive.listTasks().find((t) => t.id === a.taskId);
       if (!task) return '✖ المهمة مش موجودة: ' + a.taskId.slice(0, 40);
-      if (task.status === 'doing') return '✖ المهمة شغّالة بالفعل';
+      if (liveTasks.has(task.id)) return '✖ المهمة شغّالة بالفعل';
       if (screen(task.title, task.detail)) return '✖ ' + REFUSED;
     } else {
       const r = createTask({ title: a.title, detail: a.detail, assigneeId: c.agent.id });
@@ -244,7 +246,8 @@ function createCoordinator(deps) {
     hive.send('coordinator', { to: c.agent.id, subject: task.title, taskId: task.id, body: task.detail || task.title });
     try { hive.deliver('coordinator'); } catch (e) { log('hive deliver: ' + e.message); }
     const prev = agentChains.get(c.agent.id) || Promise.resolve();
-    const next = prev.then(() => runTask(c.agent.id, Object.assign({}, task, { assigneeId: c.agent.id }))).catch((e) => log('task failed: ' + (e && e.message)));
+    liveTasks.add(task.id);
+    const next = prev.then(() => runTask(c.agent.id, Object.assign({}, task, { assigneeId: c.agent.id }))).catch((e) => log('task failed: ' + (e && e.message))).finally(() => liveTasks.delete(task.id));
     agentChains.set(c.agent.id, next);
     next.then(() => { if (agentChains.get(c.agent.id) === next) agentChains.delete(c.agent.id); });
     return `✔ المهمة ${task.id} راحت لـ ${c.agent.name} وبدأ يشتغل`;
@@ -274,7 +277,11 @@ function createCoordinator(deps) {
     const skHash = hash(sk.map((s) => s.name + '\n' + s.text).join('\n'));
     // A chat while a dispatched task runs on the same agent must not resume (and fork) the task's live session: it runs stand-alone.
     const sideRun = mode === 'chat' && agentChains.has(id);
-    const sess = sideRun ? null : sessionOf(id);
+    const shell = mode === 'task' && SHELL_ROLES.includes((ag && ag.preset) || id);
+    // A text provider (roster provider or the Models tab: NVIDIA, OpenAI, ...) has no CLI session to resume: every run is a full, fresh prompt.
+    // Shell tasks always stay on Claude Code (the server refuses them on a text provider).
+    const viaHttp = !shell && (() => { try { return deps.routeOf ? deps.routeOf(id) !== 'claude' : false; } catch { return false; } })();
+    const sess = sideRun || viaHttp ? null : sessionOf(id);
     const fresh = !sess;
     const dir = path.join(ROOT, 'hive', id);
     try { hive.ensureAgent(id); } catch { /* bad id: the run below has no hive folder */ }
@@ -288,7 +295,6 @@ function createCoordinator(deps) {
       if (history && fresh) parts.push('Earlier chat with the owner (for context):\n' + history);
       parts.push('OWNER MESSAGE (reply as yourself in short Egyptian Arabic; in this chat you only read and answer, you do not write files):\nowner: ' + text);
     }
-    const shell = mode === 'task' && SHELL_ROLES.includes((ag && ag.preset) || id);
     const read = [dir, path.join(ROOT, 'skills')].concat(mode === 'chat' ? [path.join(ROOT, 'projects'), path.join(ROOT, 'company'), path.join(DATA, 'uploads')] : [path.join(ROOT, 'hive', 'blackboard.md')]);
     const opts = {
       role: id, model: ag ? ag.model : agentModel(id), cwd: fs.existsSync(dir) ? dir : ROOT, secret: false, onDelta, signal,
@@ -299,7 +305,7 @@ function createCoordinator(deps) {
     const r = await runOnce(parts.filter(Boolean).join('\n\n'), opts);
     // The CLI forgot the session (cleared, other machine): start a fresh one once.
     if (!r.ok && !r.stopped && sess && !retried && /no conversation|session/i.test(String(r.err || ''))) { resetSession(id); return runAgent(id, { mode, text, task, history, signal, onDelta }, true); }
-    if (r.sessionId && !sideRun) setSession(id, { sessionId: r.sessionId, skillsHash: skHash, runs: ((sess && sess.runs) || 0) + 1 });
+    if (r.sessionId && !sideRun && !viaHttp) setSession(id, { sessionId: r.sessionId, skillsHash: skHash, runs: ((sess && sess.runs) || 0) + 1 });
     return r;
   }
 
@@ -469,6 +475,8 @@ function createCoordinator(deps) {
     if (cmd === '/clear') {
       stop(ch);
       const ok = deps.chatArchive ? deps.chatArchive(ch) : false;
+      // The owner-message count starts again from 0: without this reset every new message would look "already answered".
+      queue.job(ch).seen = -1;
       return ok ? '✔ الشات اتمسح (النسخة القديمة محفوظة في الأرشيف)' : 'الشات فاضي أصلاً';
     }
     return 'الأوامر المتاحة: ' + SLASH.join(' ');

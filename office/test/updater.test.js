@@ -133,3 +133,22 @@ test('stopAuto during a tick does not re-arm the timer', async () => {
   u = createUpdater({ ROOT: root, iso: () => 'x', getFn, schedule: { setTimeout: (f, ms) => { arms++; return { unref() {} }; }, clearTimeout() {} } });
   u.startAuto({ isBusy: () => false }); const before = arms; await u.tick(); assert.strictEqual(arms, before);
 });
+
+test('removed office files (manager/replyqueue + their tests) are deleted, backed up and restored by a rollback', async () => {
+  const root = mk();
+  const old = { 'office/server.js': "require('./manager.js')", 'office/manager.js': 'M', 'office/replyqueue.js': 'Q', 'office/test/manager.test.js': 'T1', 'office/test/replyqueue.test.js': 'T2', 'office/test/meeting-streaming.test.js': 'T3', '.claude/skills/meeting/SKILL.md': 'S' };
+  for (const [f, v] of Object.entries(old)) w(root, f, v);
+  const u = createUpdater({ ROOT: root, iso: () => 'x', getFn: async () => zip({ 'r/office/server.js': Buffer.from("require('./coordinator.js')"), 'r/office/coordinator.js': Buffer.from('C') }) });
+  const r = await u.run(); assert.strictEqual(r.last.ok, true, JSON.stringify(r.last)); assert.strictEqual(r.last.removed, 6);
+  for (const f of Object.keys(old).filter((f) => f !== 'office/server.js')) assert.ok(!fs.existsSync(path.join(root, f)), f);
+  assert.ok(!fs.readdirSync(path.join(root, 'office/test')).some((f) => /manager|replyqueue|meeting/.test(f)), 'no stale test left for node --test office/test/*.test.js');
+  // the new server failed its health check: the old server AND the modules it needs come back
+  assert.strictEqual(rb.rollback(root, 'test').ok, true);
+  for (const [f, v] of Object.entries(old)) assert.strictEqual(rd(root, f), v, f);
+  assert.ok(!fs.existsSync(path.join(root, 'office/coordinator.js')));
+});
+test('a REMOVED path that main still ships is kept', async () => {
+  const root = mk(); w(root, 'office/manager.js', 'var o=1');
+  const u = createUpdater({ ROOT: root, iso: () => 'x', getFn: async () => zip({ 'r/office/manager.js': Buffer.from('var n=1') }) });
+  const r = await u.run(); assert.strictEqual(r.last.removed, 0); assert.strictEqual(rd(root, 'office/manager.js'), 'var n=1');
+});

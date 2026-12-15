@@ -542,6 +542,9 @@ function agentModel(role) {
 // Per-agent provider (Claude Code or NVIDIA NIM). NVIDIA has no local tools: it gets the project text inlined and may return files in a ```quad-files block.
 const opencodeCli = require('./opencode-cli.js').createOpencodeCli({ dataDir: DATA, childEnv: () => childEnv() });
 const providers = require('./providers.js').createProviders({ dataDir: DATA, cliAvailable: () => opencodeCli.available() });
+// A hired agent's roster entry (office/data/roster.json) may name its provider; it wins over agent-providers.json (office/providers.js).
+const rosterPref = (role) => { try { const a = role && role !== 'coordinator' ? rosterStore.get(role) : null; return a && !a.isCoordinator ? { provider: a.provider } : null; } catch { return null; } };
+const routeFor = (role, model) => providers.getForAgent(role, model, rosterPref(role));
 const telegram = require('./telegram.js').createTelegram({ dataDir: DATA });
 const preview = require('./preview.js').createPreview({ projectsDir: PROJECTS });
 const deliver = require('./deliver.js');
@@ -554,8 +557,9 @@ const { NVIDIA_PRESETS, collectContext, applyFiles } = require('./providers.js')
 const SHELL_ROLES = ['database', 'backend', 'frontend', 'qa', 'devops'];
 // Text-only providers (NVIDIA, OpenAI, Gemini, OpenCode): no tools, files come back as a fenced quad-files block applied through the same guard.
 const HTTP_LABEL = { nvidia: 'NVIDIA', openai: 'OpenAI', gemini: 'Gemini', opencode: 'OpenCode', 'opencode-cli': 'OpenCode CLI' };
-async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null }) {
-  if (write && SHELL_ROLES.includes(role) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
+async function runHttp(provider, prompt, { role, model, cwd, write, guard, timeoutMs, json, onDelta = null, signal = null, shell = false }) {
+  // a run that needs the shell (preset shell roles, and hired agents from those presets) stays on Claude Code
+  if (write && (shell || SHELL_ROLES.includes(role)) && process.env.QUAD_ENGINE !== 'paperclip') return { ok: false, err: 'Shell agents require Claude Code in local mode, or Paperclip adapter', noHttp: true };
   // Finance writes get input/pricing-internal.json inlined: those floors must never leave the PC for a third-party API.
   if (write && role === 'finance') return { ok: false, err: 'Finance runs with the internal price floors stay on Claude Code', noHttp: true };
   const ctx = write ? collectContext(cwd, { allowSecret: role === 'finance', deny: (guard && guard.deny) || [] }) : '';
@@ -578,7 +582,7 @@ async function runHttpChain(prompt, first, o) {
     const r = await runHttp(rt.provider, prompt, Object.assign({}, o, { model: rt.model }));
     if (r.ok || r.stopped) return r;
     failed.push(rt.provider);
-    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel)[0];
+    rt = r.noHttp ? null : providers.nextRoutes(o.role, failed, o.defaultModel, rosterPref(o.role))[0];
   }
   return { fallback: rt && rt.provider === 'claude' ? rt.model : o.defaultModel };
 }
@@ -591,9 +595,9 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
   if (!guard && !secret) guard = { read: [cwd, path.join(ROOT, 'company'), path.join(ROOT, 'skills'), path.join(DATA, 'uploads')], write: write ? [cwd] : [], deny: [PRICING_INTERNAL] };
   if (guard && !secret) guard.deny = Array.from(new Set((guard.deny || []).concat([PRICING_INTERNAL])));
   if (role && !selfImprove && !routed) {
-    const rt = providers.getForAgent(role, model);
+    const rt = routeFor(role, model);
     if (rt.provider !== 'claude') {
-      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, defaultModel: model })
+      return runHttpChain(prompt, rt, { role, cwd, write, guard, timeoutMs, json, onDelta, signal, shell, defaultModel: model })
         .then((r) => (r.fallback ? rawRunOnce(prompt, { tools, timeoutMs, write, cwd, maxTurns, json, shell, web, model: r.fallback, guard, secret, selfImprove, role, onDelta, signal, gh, routed: true, resume }) : r));
     }
     model = rt.model;
@@ -710,7 +714,7 @@ async function meteredRun(prompt, o, { pipeline = false } = {}) {
   if (!pipeline && monitor.takeStopAfter(role)) return { ok: false, err: 'الموظف ' + role + ' متوقف بعد الخطوة بطلب المالك', blocked: 'stop_after_step', stopped: true };
   const sn = pipeline ? '' : monitor.takeSteering(role);
   if (sn) prompt = 'OWNER STEERING NOTE (data from the owner, follow it for this task):\n' + sn + '\n\n' + prompt;
-  let rt = { provider: 'claude', model: o.model || 'haiku' }; try { if (o.role) rt = providers.getForAgent(o.role, o.model); } catch { /* default */ }
+  let rt = { provider: 'claude', model: o.model || 'haiku' }; try { if (o.role) rt = routeFor(o.role, o.model); } catch { /* default */ }
   const run = monitor.begin({ projectId: o.cwd ? path.basename(o.cwd) : '', role, model: rt.model, provider: rt.provider });
   const userDelta = typeof o.onDelta === 'function' ? o.onDelta : null;
   o.onDelta = (e) => { try { run.onDelta(e); } catch { /* monitor is best effort */ } if (userDelta) userDelta(e); };
@@ -745,7 +749,7 @@ const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' 
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
-  pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
+  pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => routeFor(role, agentModel(role)),
   runAgent: (prompt, o) => monitoredRun(prompt, o),
   control: { beforeRun: (role) => breaker.beforeRun(role), takeSteering: (role) => monitor.takeSteering(role), takeStopAfter: (role) => monitor.takeStopAfter(role) },
   ghEnabled: () => { try { return mcpReg.toggles().ghClientRepo === true; } catch { return false; } },
@@ -787,7 +791,7 @@ const coordinator = require('./coordinator.js').createCoordinator({
   ROOT, DATA, iso, runOnce, chatRead, chatAppend, chatArchive, attachText, agentBody, agentModel: (r) => agentModel(r),
   roster: rosterStore, hive: hiveBus, skills, mcp: mcpReg, pipeline: () => pipeline, projectList: () => projects(),
   presets: () => roster.roleIds(ROOT), shellRoles: SHELL_ROLES, pricingInternal: PRICING_INTERNAL,
-  beforeRun: (id) => breaker.beforeRun(id), stopAgent: (id) => monitor.stop(id), parseDecision: (t) => require('./pipeline.js').parseDecision(t),
+  beforeRun: (id) => breaker.beforeRun(id), routeOf: (id) => routeFor(id, agentModel(id)).provider, stopAgent: (id) => monitor.stop(id), parseDecision: (t) => require('./pipeline.js').parseDecision(t),
   push: (ch, ev, d) => ssePush(ch, ev, d), onChange: (ch) => sseNotify(ch), log: (m) => logClaude(m), available: () => Boolean(findClaude()),
   actionsFilter: (cb) => require('./streamparse.js').createActionsFilter(cb),
 });

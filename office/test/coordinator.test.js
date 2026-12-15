@@ -24,7 +24,7 @@ const SRC = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(40); } };
 
-function setup({ answers = [], gates = [], blocked = {} } = {}) {
+function setup({ answers = [], gates = [], blocked = {}, routeOf } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quad-coord-'));
   const DATA = path.join(root, 'office', 'data');
   fs.mkdirSync(path.join(root, 'templates', 'roles'), { recursive: true });
@@ -47,7 +47,7 @@ function setup({ answers = [], gates = [], blocked = {} } = {}) {
     pipeline: () => ({ waitingItems: () => gates, approve: (id, action, note, via) => { approvals.push({ id, action, note, via }); return { ok: true }; } }),
     projectList: () => [], agentBody: (id) => `ROLE BODY OF ${id}`, agentModel: (id) => (id === 'coordinator' ? 'sonnet' : 'haiku'),
     beforeRun: (id) => (blocked[id] ? { allowed: false, reason: blocked[id] } : { allowed: true }),
-    stopAgent: (id) => { stops.push(id); return 0; }, parseDecision,
+    stopAgent: (id) => { stops.push(id); return 0; }, parseDecision, routeOf,
   });
   return { root, DATA, hive, roster, coord, chats, calls, approvals, stops, queue };
 }
@@ -171,6 +171,44 @@ test('coordinator reply: read-only run under its own role, actions block execute
   owner(t, 'manager', 'كمّل');
   await until(() => !t.coord.job('manager').running && t.chats.manager.length >= 6);
   assert.strictEqual(t.chats.manager[5].text, 'نص اتقطع'); assert.strictEqual(t.roster.get('w2'), null);
+});
+
+test('/clear restarts the reply turn count (new messages after a clear still get answered); blank hires run on Haiku', async () => {
+  const t = setup();
+  for (let i = 0; i < 3; i++) { t.queue.push({ ok: true, text: 'رد ' + i }); owner(t, 'manager', 'سؤال ' + i); await until(() => !t.coord.job('manager').running && t.calls.length === i + 1); }
+  owner(t, 'manager', '/clear');
+  t.queue.push({ ok: true, text: 'بعد المسح' });
+  owner(t, 'manager', 'سؤال جديد');
+  await until(() => t.chats.manager.some((m) => m.text === 'بعد المسح'), 3000);
+  assert.strictEqual(t.calls.length, 4);
+  await t.coord.execAction({ type: 'hire_agent', id: 'blank-1', name: 'x', role: 'y', model: 'sonnet' });
+  assert.strictEqual(t.roster.get('blank-1').model, 'haiku', 'no preset: never upgraded to sonnet on our own');
+});
+
+test('a task left "doing" by a restart can be dispatched again; one that is live cannot', async () => {
+  const t = setup();
+  await t.coord.execAction({ type: 'hire_agent', id: 'w1', name: 'w', role: 'docs' });
+  const made = await t.coord.execAction({ type: 'create_task', title: 'قديمة', assigneeId: 'w1' });
+  const id = /T-[0-9a-z]+/.exec(made)[0];
+  t.hive.setTaskStatus(id, 'doing'); // the office closed while it ran
+  let release; const gate = new Promise((r) => { release = r; });
+  t.queue.push(async () => { await gate; return { ok: true, text: 'خلصت' }; });
+  assert.match(await t.coord.execAction({ type: 'dispatch_task', taskId: id, assigneeId: 'w1' }), /^✔/);
+  assert.match(await t.coord.execAction({ type: 'dispatch_task', taskId: id, assigneeId: 'w1' }), /شغّالة بالفعل/);
+  release(); await t.coord.idle();
+  assert.strictEqual(t.hive.listTasks().find((x) => x.id === id).status, 'done');
+});
+
+test('an agent routed to a text provider (roster provider) never resumes a CLI session and gets the full prompt each run', async () => {
+  const t = setup({ routeOf: (id) => (id === 'nv-1' ? 'nvidia' : 'claude') });
+  await t.coord.execAction({ type: 'hire_agent', id: 'nv-1', name: 'n', role: 'docs', skills: ['api-design'] });
+  fs.mkdirSync(t.DATA, { recursive: true });
+  fs.writeFileSync(path.join(t.DATA, 'sessions.json'), JSON.stringify({ agents: { 'nv-1': { sessionId: 'old-claude-session-1' } } }));
+  t.queue.push({ ok: true, text: 'a' }, { ok: true, text: 'b', sessionId: 'should-not-be-saved-1' });
+  await t.coord.runAgent('nv-1', { mode: 'chat', text: 'x' });
+  await t.coord.runAgent('nv-1', { mode: 'chat', text: 'y' });
+  for (const c of t.calls) { assert.strictEqual(c.opts.resume, null); assert.ok(c.prompt.includes('ROLE BODY OF nv-1') && c.prompt.includes('UNIQUE-SKILL-BODY')); }
+  assert.strictEqual(t.coord.sessionOf('nv-1').sessionId, 'old-claude-session-1', 'text-provider runs do not overwrite the saved session');
 });
 
 test('slash commands are answered locally with no model call', async () => {

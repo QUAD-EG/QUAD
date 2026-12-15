@@ -61,6 +61,32 @@ test('agent validation rejects bad role, provider and model', () => {
   assert.deepEqual(p.status().agents, {});
 });
 
+test('roster provider of a hired agent is honoured, agent-providers.json is the fallback', () => {
+  const dir = tmp(); const p = createProviders({ dataDir: dir });
+  const nv = { provider: 'nvidia' };
+  // no key: the roster choice is skipped, the Models tab entry (or Claude on the default model) runs
+  assert.deepEqual(p.getForAgent('dev-1', 'haiku', nv), { provider: 'claude', model: 'haiku' });
+  assert.equal(p.setAgents({ 'dev-1': { provider: 'claude', model: 'sonnet' }, 'dev-2': { provider: 'nvidia', model: NVIDIA_PRESETS[1] } }).ok, true);
+  assert.deepEqual(p.getForAgent('dev-1', 'haiku', nv), { provider: 'claude', model: 'sonnet' });
+  assert.equal(p.setKey(KEY).ok, true);
+  // roster nvidia wins over the Models tab claude entry; the model is the provider preset when the Models tab names another provider
+  assert.deepEqual(p.getForAgent('dev-1', 'haiku', nv), { provider: 'nvidia', model: NVIDIA_PRESETS[0] });
+  // same provider in both: the Models tab model is used
+  assert.deepEqual(p.getForAgent('dev-2', 'haiku', nv), { provider: 'nvidia', model: NVIDIA_PRESETS[1] });
+  // roster "claude" (the roster default) or no roster entry: agent-providers.json decides as before
+  assert.deepEqual(p.getForAgent('dev-2', 'haiku', { provider: 'claude' }), { provider: 'nvidia', model: NVIDIA_PRESETS[1] });
+  assert.deepEqual(p.getForAgent('dev-1', 'haiku', { provider: 'claude' }), { provider: 'claude', model: 'sonnet' });
+  assert.deepEqual(p.getForAgent('dev-3', 'haiku', null), { provider: 'claude', model: 'haiku' });
+  // a roster provider without a key falls to the fallback list, then Claude
+  assert.deepEqual(p.getForAgent('dev-3', 'haiku', { provider: 'openai' }), { provider: 'claude', model: 'haiku' });
+  assert.equal(p.setAgents({}, [{ provider: 'nvidia', model: NVIDIA_PRESETS[0] }]).ok, true);
+  assert.deepEqual(p.getForAgent('dev-3', 'haiku', { provider: 'openai' }), { provider: 'nvidia', model: NVIDIA_PRESETS[0] });
+  // run-time fallback walk starts after the roster provider
+  assert.deepEqual(p.nextRoutes('dev-1', ['nvidia'], 'haiku', nv), [{ provider: 'claude', model: 'haiku' }]);
+  assert.deepEqual(p.nextRoutes('dev-1', [], 'haiku', nv)[0], { provider: 'nvidia', model: NVIDIA_PRESETS[0] });
+  assert.deepEqual(p.getForAgent('dev-1', 'haiku', { provider: 'bogus' }), { provider: 'claude', model: 'haiku' });
+});
+
 test('agents persist atomically and getForAgent routes', () => {
   const dir = tmp(); const p = createProviders({ dataDir: dir });
   const r = p.setAgents({ manager: { provider: 'nvidia', model: NVIDIA_PRESETS[0] }, finance: { provider: 'claude', model: 'sonnet' } });

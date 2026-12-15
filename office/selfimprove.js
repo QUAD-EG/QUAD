@@ -18,7 +18,7 @@ const ALLOWED = (rel) => /^((?:\.claude\/agents|templates\/roles)\/[\w.-]+\.md|s
 // name pure helper files here (option autoFiles); deletions and risky code are never auto-applied.
 const AUTO = (f, list) => !f.deleted && (list || []).includes(f.path) && !SENSITIVE.test(f.path) && !/pricing/i.test(f.path);
 // Server code, guard, permissions and the tests that prove them: the owner decides.
-const SENSITIVE = /^office\/(server|guard|shellrules|pipeline|manager|auth|tokenstore|launcher|remote|updater|gitshell|ghauth|selfimprove|tailscale)\.js$|^office\/test\/(agents-guard|security[\w-]*|hardening|secret-lock|cli-rules|auth|tokenstore|selfimprove)[\w.-]*\.js$/i;
+const SENSITIVE = /^office\/(server|guard|shellrules|pipeline|manager|coordinator|auth|tokenstore|launcher|remote|updater|gitshell|ghauth|selfimprove|tailscale)\.js$|^office\/test\/(agents-guard|security[\w-]*|hardening|secret-lock|cli-rules|auth|tokenstore|selfimprove)[\w.-]*\.js$/i;
 // Added lines that give code reach outside the folder: reviewed by the owner too.
 const RISKY = /child_process|pricing[-_. ]?internal|require\(\s*['"](?:node:)?(?:https?|net|dgram|tls|http2|worker_threads|vm)['"]|\bfetch\s*\(|process\.env|\.\.[\\/]\.\.[\\/]|\bspawn|\bexecSync|\beval\s*\(|new Function/;
 const SECRET_TESTS = ['pricing.test.js'];

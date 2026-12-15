@@ -16,7 +16,18 @@ const MAX_ZIP = 200 * 1024 * 1024; // compressed download cap
 const LIM = { entries: 20000, entry: 100 * 1024 * 1024, total: 500 * 1024 * 1024, ratio: 200 };
 // company/pricing-internal.json is the owner's local, untracked floors file: never overwritten (the example template is updated normally).
 const SKIP = [/^projects\//i, /^office\/data\//i, /^office\/node-runtime\//i, /^company\/pricing\.json$/i, /^company\/pricing-internal\.json$/i, /^\.git\//i, /^\.gitignore$/i];
-const REMOVED = ['.claude/skills/company', '.claude/skills/daily', '.claude/skills/hire', '.claude/skills/meeting'];
+// Files and folders main no longer ships: deleted after a successful update (the updater itself never deletes otherwise). Stale office
+// code and tests matter: the self-improve sandbox copies office/ and runs `node --test office/test/*.test.js`, so an old test of a removed
+// module would fail there forever. Each one is backed up first and listed in the update manifest, so a rollback puts it back.
+const REMOVED = ['.claude/skills/company', '.claude/skills/daily', '.claude/skills/hire', '.claude/skills/meeting',
+  // Phase 3: office/coordinator.js replaced the manager chat, the reply queue and meetings
+  'office/manager.js', 'office/replyqueue.js', 'office/test/manager.test.js', 'office/test/replyqueue.test.js', 'office/test/meeting-streaming.test.js'];
+const filesUnder = (abs, rel) => { // regular files under a path, as repo-relative paths (symlinks are not followed)
+  let st; try { st = fs.lstatSync(abs); } catch { return []; }
+  if (st.isFile()) return [rel];
+  if (!st.isDirectory()) return [];
+  return fs.readdirSync(abs).flatMap((n) => filesUnder(path.join(abs, n), rel + '/' + n));
+};
 
 // Antivirus / company proxies re-sign HTTPS with a root that lives only in the Windows certificate store. Node ignores that
 // store by default, so the update fails with "self-signed certificate in certificate chain". On such an error we retry once
@@ -154,7 +165,16 @@ function createUpdater({ ROOT, iso, getFn = get, tokens = async () => [], schedu
         st.last = { at: iso(), ok: false, changed: 0, removed: 0, locked, sha, msg: `التحديث اتلغى: ${locked.length} ملف مقفول (${locked.slice(0, 3).join(', ')}). النسخة القديمة رجعت.` };
         st.running = false; return st;
       }
-      for (const r of REMOVED) { const d = path.resolve(root, r); if (fs.existsSync(d) && d.startsWith(root + path.sep)) { fs.rmSync(d, { recursive: true, force: true }); removed++; } }
+      const shipped = new Set(entries.map((en) => en.name.split('/').slice(1).join('/')));
+      for (const r of REMOVED) {
+        const d = path.resolve(root, r);
+        if (!d.startsWith(root + path.sep) || !fs.existsSync(d)) continue;
+        if (shipped.has(r) || [...shipped].some((x) => x.startsWith(r + '/'))) continue; // main still ships it: keep
+        try {
+          for (const rel of filesUnder(d, r)) { const bk = path.join(bdir, 'files', rel); fs.mkdirSync(path.dirname(bk), { recursive: true }); fs.copyFileSync(path.join(root, rel), bk); touched.push({ rel, existed: true, removed: true }); }
+          fs.rmSync(d, { recursive: true, force: true }); removed++;
+        } catch { /* a locked old file stays; it is dead code */ }
+      }
       const note = locked.length ? ` (${locked.length} ملف مقفول اتخطّى: ${locked.slice(0, 3).join(', ')})` : '';
       if (sha && !locked.length) { try { const vf = path.join(root, 'office', 'data', 'version.json'); fs.mkdirSync(path.dirname(vf), { recursive: true }); fs.writeFileSync(vf, JSON.stringify({ sha, at: iso() }) + '\n'); } catch { /* version is informational */ } }
       if (changed > 0) { try { rb.writeJson(rb.pendingFile(root), { from, to: sha, at: iso(), files: touched }); } catch { /* no rollback possible, update still applied */ } }
