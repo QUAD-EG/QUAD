@@ -7,7 +7,7 @@ const path = require('path');
 const { check } = require('../guard.js');
 const { STAGES, WRITE_DIRS, untrusted, stripFloors } = require('../pipeline.js');
 
-const AGENTS = path.join(__dirname, '..', '..', '.claude', 'agents');
+const AGENTS = path.join(__dirname, '..', '..', 'templates', 'roles'); // the 15 presets (the live .claude/agents holds only the coordinator + hired staff)
 const fm = (id) => { const t = fs.readFileSync(path.join(AGENTS, id + '.md'), 'utf-8').replace(/\r\n/g, '\n'); return Object.fromEntries(/^---\n([\s\S]*?)\n---/.exec(t)[1].split('\n').filter((l) => /^\w+:/.test(l)).map((l) => [l.split(':')[0], l.slice(l.indexOf(':') + 1).trim()])); };
 const ids = fs.readdirSync(AGENTS).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
 

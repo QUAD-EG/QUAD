@@ -8,6 +8,24 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 // Agents folder: .claude/agents (Claude Code); also accept a copy that was not renamed yet.
 const AGENTS_DIR = () => ['.claude', 'claude-setup', 'claude'].map((d) => path.join(ROOT, d, 'agents')).find((d) => fs.existsSync(d)) || path.join(ROOT, '.claude', 'agents');
+// Role definition lookup: a hired/active agent in .claude/agents wins, then the preset in templates/roles.
+const roster = require('./roster.js');
+const roleFile = (id) => roster.roleFile(ROOT, id, AGENTS_DIR());
+// Live SSE listeners for roster / hive events (capped at 20 each).
+const liveStreams = { roster: new Set(), hive: new Set() };
+function liveEmit(ev, data) {
+  const set = ev === 'roster' ? liveStreams.roster : liveStreams.hive;
+  const frame = `event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const r of set) { try { r.write(frame); } catch { /* client gone */ } }
+}
+const hiveBus = require('./hive.js').createHive({ ROOT, emit: liveEmit });
+const rosterStore = roster.createRoster({ ROOT, hive: hiveBus, emit: liveEmit, agentsDir: AGENTS_DIR() });
+// Retire the stale pre-roster copies of the 15 roles, but only once no update is waiting for its health check (a rollback to the old
+// version still needs them in .claude/agents).
+(function retireLegacyAgents() {
+  try { if (!require('./rollback.js').pending(ROOT)) { rosterStore.migrateLegacy(); return; } } catch { return; }
+  setTimeout(retireLegacyAgents, 30000).unref();
+})();
 const STATIC = path.join(__dirname, 'static');
 const DATA = path.join(__dirname, 'data');
 const PROJECTS = path.join(ROOT, 'projects');
@@ -562,7 +580,7 @@ function guardSettings() {
 }
 // Model an employee asked for in .claude/agents/<role>.md frontmatter (haiku or sonnet only).
 function agentModel(role) {
-  try { const m = /^model:\s*(\w+)/m.exec((/^---\r?\n([\s\S]*?)\r?\n---/.exec(readText(path.join(AGENTS_DIR(), role + '.md'))) || [])[1] || ''); return m && MODELS.includes(m[1]) ? m[1] : 'haiku'; } catch { return 'haiku'; }
+  try { const m = /^model:\s*(\w+)/m.exec((/^---\r?\n([\s\S]*?)\r?\n---/.exec(readText(roleFile(role))) || [])[1] || ''); return m && MODELS.includes(m[1]) ? m[1] : 'haiku'; } catch { return 'haiku'; }
 }
 
 // Per-agent provider (Claude Code or NVIDIA NIM). NVIDIA has no local tools: it gets the project text inlined and may return files in a ```quad-files block.
@@ -647,7 +665,7 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
     try {
       child = require('child_process').spawn(cmd ? (process.env.ComSpec || 'cmd.exe') : bin,
         cmd ? ['/d', '/s', '/c', '""' + bin + '" ' + args.map((a) => (/[\s,]/.test(a) ? '"' + a + '"' : a)).join(' ') + '"'] : args,
-        { cwd, env: guard ? { ...childEnv(), ...(mcp && mcp.env ? mcp.env : {}), QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '', QUAD_GUARD_GH: gh && shell && !secret && !selfImprove ? '1' : '', QUAD_GUARD_GH_NAME: gh && shell && !secret && !selfImprove ? String(gh) : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+        { cwd, env: guard ? { ...childEnv(), ...(mcp && mcp.env ? mcp.env : {}), QUAD_AGENT_ROLE: role === 'coordinator' ? 'coordinator' : '', QUAD_GUARD_READ: (guard.read || []).join('|'), QUAD_GUARD_WRITE: (guard.write || []).join('|'), QUAD_GUARD_DENY: (guard.deny || []).join('|'), QUAD_GUARD_ALLOW_SECRET: secret ? '1' : '', QUAD_GUARD_SHELL: shell && write && !secret && !selfImprove ? '1' : '', QUAD_GUARD_SELF_IMPROVE: selfImprove ? '1' : '', QUAD_GUARD_GH: gh && shell && !secret && !selfImprove ? '1' : '', QUAD_GUARD_GH_NAME: gh && shell && !secret && !selfImprove ? String(gh) : '' } : childEnv(), windowsHide: true, windowsVerbatimArguments: cmd, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { return resolve({ ok: false, err: e.message }); }
     let out = '', errOut = '', done = false;
     const end = (r) => { if (!done) { done = true; resolve(r); } };
@@ -693,7 +711,7 @@ function rawRunOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false,
 }
 function agentBody(role) {
   try {
-    const raw = readText(path.join(AGENTS_DIR(), role + '.md'));
+    const raw = readText(roleFile(role));
     const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
     return (fm ? fm[2] : raw).trim();
   } catch { return 'You are the ' + role + ' employee of QUAD.'; }
@@ -966,6 +984,32 @@ function handle(req, res) {
   const urlPath = qi < 0 ? req.url : req.url.slice(0, qi);
   const query = qi < 0 ? '' : req.url.slice(qi + 1);
   const method = req.method;
+
+  if (urlPath === '/api/roster' || urlPath.startsWith('/api/roster/') || urlPath.startsWith('/api/hive/')) {
+    const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const stream = (set, event, first) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' });
+      if (set.size >= 20) { res.end(); return; }
+      set.add(res); res.write('retry: 4000\n\n');
+      try { res.write(`event: ${event}\ndata: ${JSON.stringify(first())}\n\n`); } catch { /* closed */ }
+      const ka = setInterval(() => { try { res.write(': ka\n\n'); } catch { /* closed */ } }, 20000);
+      req.on('close', () => { clearInterval(ka); set.delete(res); });
+    };
+    if (method === 'GET' && urlPath === '/api/roster') return out(200, rosterStore.list());
+    if (method === 'GET' && urlPath === '/api/roster/stream') return stream(liveStreams.roster, 'roster', () => ({ type: 'snapshot', agent: null, roster: rosterStore.list() }));
+    if (method === 'GET' && urlPath === '/api/hive/stream') return stream(liveStreams.hive, 'hive_msg', () => ({ type: 'snapshot' }));
+    if (method === 'GET' && urlPath === '/api/hive/tasks') return out(200, hiveBus.listTasks());
+    if (method === 'GET' && urlPath === '/api/hive/events') return out(200, hiveBus.events(100));
+    if (method === 'POST' || method === 'DELETE') {
+      if (isRemoteReq) return out(403, { errors: ['local only'] });
+      if (method === 'POST' && urlPath === '/api/roster') return readBody(req, res, (d) => { const r = rosterStore.hire(isObj(d) ? d : {}); out(r.ok ? 200 : 400, r); });
+      const rm = /^\/api\/roster\/([a-z0-9-]+)(\/update)?$/.exec(urlPath);
+      if (rm && method === 'DELETE' && !rm[2]) { const r = rosterStore.fire(rm[1]); return out(r.ok ? 200 : 400, r); }
+      if (rm && method === 'POST' && rm[2]) return readBody(req, res, (d) => { const r = rosterStore.update(rm[1], isObj(d) ? d : {}); out(r.ok ? 200 : 400, r); });
+      if (method === 'POST' && urlPath === '/api/hive/deliver') return out(200, { delivered: hiveBus.deliver() });
+    }
+    return out(404, { errors: ['not found'] });
+  }
 
   if (urlPath === '/api/memory/search' || urlPath.startsWith('/api/monitor/')) {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

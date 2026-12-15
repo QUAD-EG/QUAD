@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { ST, stKey, DEPTS, LAYOUT, TUNE, CAMERA, LIGHT, homeSpot, PIPELINE } from './office-config.js';
+import { ST, stKey, ROSTER, setRoster, TUNE, CAMERA, LIGHT, homeSpot } from './office-config.js';
 import { buildWorld } from './office-world.js';
 import { loadAssets, Person } from './office-people.js';
 import { Brain } from './office-brain.js';
@@ -93,15 +93,32 @@ async function loadPeople() {
   assetsState = 'loading'; refreshState();
   try {
     const assets = await loadAssets();
-    people.forEach((p) => p.dispose()); people = new Map(); personPick = [];
-    brain = new Brain(people); let idx = 0;
-    DEPTS.forEach(([, ids]) => ids.forEach((id) => {
-      const p = new Person(id, idx++, assets, brain); p.placeAt(homeSpot(id)); scene.add(p.root); people.set(id, p); personPick.push(p.proxy);
-    }));
+    peopleAssets = assets; rosterKey = ''; await rebuildPeople();
     assetsState = 'ready'; applyData(true);
     if (pendingMeeting) { brain.startMeeting(pendingMeeting); pendingMeeting = null; }
   } catch (e) { console.error(e); assetsState = 'error'; assetsErr = 'حصلت مشكلة وإحنا بنحمّل موديلات الموظفين: ' + (e && e.message ? e.message : ''); }
   refreshState();
+}
+
+// Only active hired agents (from /api/roster) are rendered; the people are rebuilt whenever the roster changes.
+let peopleAssets = null, rosterKey = '';
+async function fetchRoster() {
+  try { const r = await fetch('/api/roster', { cache: 'no-store' }); if (!r.ok) return null; const l = await r.json(); return Array.isArray(l) ? l : null; } catch (e) { return null; }
+}
+async function rebuildPeople() {
+  if (!peopleAssets) return;
+  const list = await fetchRoster(); if (!list) { if (people.size) return; setRoster([]); }
+  else { const key = JSON.stringify(list.map((a) => [a.id, a.deskIndex, a.name])); if (key === rosterKey && people.size) return; rosterKey = key; setRoster(list); }
+  const picked = selected; if (picked && !ROSTER.has(picked)) closePanel();
+  people.forEach((p) => { scene.remove(p.root); p.dispose(); }); people = new Map(); personPick = [];
+  brain = new Brain(people); let idx = 0;
+  ROSTER.forEach((a, id) => { const p = new Person(id, idx++, peopleAssets, brain); p.placeAt(homeSpot(id)); scene.add(p.root); people.set(id, p); personPick.push(p.proxy); });
+  applyData(true);
+}
+let rosterEs = null;
+function watchRoster() { // live roster updates over SSE; the 5 s poll in load() is the fallback
+  if (rosterEs || typeof EventSource === 'undefined') return;
+  try { rosterEs = new EventSource('/api/roster/stream'); rosterEs.addEventListener('roster', () => { rebuildPeople(); load(); }); rosterEs.onerror = () => { /* auto-retry */ }; } catch (e) { rosterEs = null; }
 }
 
 function setupPicking() {
@@ -138,7 +155,7 @@ const view = (id) => data.get(id) || { id };
 function applyData(force) {
   if (!people.size) return;
   const m = new Map();
-  people.forEach((p, id) => { const a = view(id); m.set(id, stKey(a.status || 'idle')); p.setTitle((data.get(id) || {}).title_ar || id); world.setScreen(id, m.get(id) === 'in_progress'); });
+  people.forEach((p, id) => { const a = view(id); m.set(id, stKey(a.status || 'idle')); p.setTitle((ROSTER.get(id) || {}).name || (data.get(id) || {}).title_ar || id); world.setScreen(id, m.get(id) === 'in_progress'); });
   brain.setStatuses(m);
   { const n = [...m.values()].filter((k) => k === 'in_progress').length, lv = $('o3Live');
     if (lv) { lv.hidden = n === 0; lv.textContent = n > 1 ? 'بيشتغلوا بالتوازي الآن: ' + n : 'شغّال الآن: ' + n; lv.classList.toggle('par', n > 1); } }
@@ -182,7 +199,7 @@ async function load() {
     if (!r.ok) throw new Error(r.status);
     const list = await r.json(); if (!Array.isArray(list)) throw new Error('bad');
     data = new Map(list.map((a) => [a.id, a])); dataErr = false;
-    applyData();
+    applyData(); rebuildPeople();
   } catch (e) { dataErr = true; }
   finally { loadingData = false; refreshState(); }
 }
@@ -216,6 +233,7 @@ function sync() {
   if (vis && !failed && !ctxLost && renderer) {
     if (selected && thread) thread.start();
     if (!running) { running = true; clock.getDelta(); resize(); requestAnimationFrame(frame); }
+    watchRoster();
     if (!timer) { load(); timer = setInterval(load, TUNE.pollMs); }
   } else {
     running = false; clearInterval(timer); timer = null;

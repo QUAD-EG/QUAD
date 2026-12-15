@@ -6,15 +6,13 @@ export const ST = {
   failed: ['فشل', '#ef4444'], needs_approval: ['محتاج موافقتك', '#f59e0b'], other: ['حالة أخرى', '#a855f7'],
 };
 export const stKey = (s) => (ST[s] ? s : (s ? 'other' : 'idle'));
-export const PIPELINE = ['intake', 'finance', 'orchestrator', 'requirements', 'uiux', 'architecture', 'database',
-  'backend', 'frontend', 'review', 'qa', 'devops', 'sales', 'account-manager', 'monitoring'];
-export const DEPTS = [
-  ['المبيعات والاستقبال', ['intake', 'finance', 'sales', 'account-manager']],
-  ['الإدارة', ['orchestrator', 'requirements']],
-  ['التصميم والمعمارية', ['uiux', 'architecture']],
-  ['الهندسة', ['database', 'backend', 'frontend']],
-  ['الجودة والتشغيل', ['review', 'qa', 'devops', 'monitoring']],
-];
+// Active hired agents, in desk order (filled by setRoster from /api/roster). Brain uses it for door order and handoffs.
+export const PIPELINE = [];
+export const ROSTER = new Map();
+// 5 rows x 4 desk slots; a hired agent's deskIndex picks the slot. Desk furniture is built once per slot, people only for the roster.
+export const SLOT_COLS = 4;
+const ROW_LABELS = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس'];
+export const DEPTS = ROW_LABELS.map((n, r) => [n, Array.from({ length: SLOT_COLS }, (_, i) => 'slot' + (r * SLOT_COLS + i))]);
 
 // ---- layout (metres; floor spans x -15..15, z -10..10; window wall at z=-10) ----
 export const WORLD = {
@@ -83,4 +81,12 @@ export function meetingSpots() {
     out.push({ pos: V(MEETING.x + 1.15, z), front: V(MEETING.x + 1.85, z), yaw: -Math.PI / 2, side: 'R' });
   }
   return out;
+}
+
+// Point each active agent's id at its desk slot (LAYOUT.get(agentId) === LAYOUT.get('slotN')); stale aliases are dropped.
+export function setRoster(list) {
+  for (const id of [...LAYOUT.keys()]) if (!id.startsWith('slot')) LAYOUT.delete(id);
+  ROSTER.clear(); PIPELINE.length = 0;
+  const sorted = (Array.isArray(list) ? list : []).filter((a) => a && typeof a.id === 'string' && LAYOUT.has('slot' + a.deskIndex)).sort((a, b) => a.deskIndex - b.deskIndex);
+  for (const a of sorted) { LAYOUT.set(a.id, LAYOUT.get('slot' + a.deskIndex)); ROSTER.set(a.id, a); PIPELINE.push(a.id); }
 }
