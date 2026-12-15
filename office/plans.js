@@ -63,7 +63,7 @@ function createPlans({ DATA, iso, runOnce, agentBody, say }) {
     const research = 'Research similar products on the web first (WebSearch, WebFetch). Then give your view in 5 to 8 short lines. Owner-facing text in Egyptian Arabic.';
     const replies = await Promise.all(MEETING.map((role) => runOnce(
       ['ROLE: meeting ' + role, agentBody(role), research, idea].join('\n\n'),
-      { tools: 'WebSearch,WebFetch,Read', timeoutMs: 300000 })
+      { tools: 'WebSearch,WebFetch,Read', timeoutMs: 300000, monRole: role })
       .then((r) => ({ agent: role, ok: r.ok, text: r.ok ? r.text.slice(0, 4000) : 'ERROR: ' + r.err }))));
     p.transcript = replies;
     save(p);
@@ -72,7 +72,7 @@ function createPlans({ DATA, iso, runOnce, agentBody, say }) {
       ['ROLE: merge', agentBody('orchestrator'),
         'Merge the meeting below into ONE JSON plan with this schema. Reply with JSON only, no prose. Do not write files or send/publish/spend anything.\n' + PLAN_SCHEMA,
         replies.map((r) => '## ' + r.agent + '\n' + r.text).join('\n\n'), idea].join('\n\n'),
-      { tools: 'Read', timeoutMs: 300000 });
+      { tools: 'Read', timeoutMs: 300000, monRole: 'orchestrator' });
     const plan = merged.ok ? parsePlan(merged.text) : null;
     if (!plan) {
       p.status = 'failed';

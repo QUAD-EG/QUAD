@@ -129,7 +129,7 @@ function createSelfTest(d) {
 
         // 3) real reply (manager-chat style run)
         s = add('reply', 'رد حقيقي من Claude (زي شات المدير)');
-        let r = await runOnce('Reply with exactly the single word QUAD-OK and nothing else.', { tools: 'Read', timeoutMs: 150000, maxTurns: 3, model: 'haiku', cwd: tmp });
+        let r = await runOnce('Reply with exactly the single word QUAD-OK and nothing else.', { tools: 'Read', timeoutMs: 150000, maxTurns: 3, model: 'haiku', cwd: tmp, monRole: 'selftest' });
         if (r.ok && /QUAD-?OK/i.test(r.text)) set(s, 'pass', 'Claude رد: ' + tail(r.text, 60));
         else if (r.ok) set(s, 'warn', 'جه رد بس مش المتوقّع: ' + tail(r.text, 100));
         else if (CTX_RE.test(r.err || '')) set(s, 'fail', r.err, CTX_HINT);
@@ -155,7 +155,7 @@ function createSelfTest(d) {
           const sh = path.join(tmp, 'shell'); fs.mkdirSync(sh, { recursive: true });
           const prompt = 'You are a test employee. Use the Bash tool, one command per call, in the current folder: first `node --version`, then `npx tsc --version`. '
             + 'Then use the Write tool to create result.json in the current folder with exactly {"node":"<node output>","tsc":"<tsc output or MISSING>"}. Do nothing else.';
-          r = await runOnce(prompt, { write: true, json: true, shell: true, cwd: sh, timeoutMs: 240000, maxTurns: 12, model: 'haiku', guard: { read: [sh], write: [sh], deny: [] } });
+          r = await runOnce(prompt, { write: true, json: true, shell: true, cwd: sh, timeoutMs: 240000, maxTurns: 12, model: 'haiku', monRole: 'selftest', guard: { read: [sh], write: [sh], deny: [] } });
           let res = null; try { res = JSON.parse(fs.readFileSync(path.join(sh, 'result.json'), 'utf-8')); } catch { /* none */ }
           if (res && /^v?\d+\./.test(String(res.node))) {
             if (/\d+\.\d+/.test(String(res.tsc))) set(s, 'pass', `node ${tail(res.node, 20)} · tsc ${tail(res.tsc, 30)}`);

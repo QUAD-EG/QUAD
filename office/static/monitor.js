@@ -68,16 +68,35 @@
   function open(role) {
     focus = role; drawer.hidden = false; msg.textContent = ''; logBox.textContent = ''; renderGrid(); renderDrawerHead();
     if (window.QuadDesk) window.QuadDesk.open('monitor');
-    api('/api/monitor/' + encodeURIComponent(role) + '/lines').then(function (j) { if (focus === role && j && j.lines) j.lines.forEach(addLine); });
-    connect();
+    loadLines(role); connect(); liveChip(role);
+  }
+  function loadLines(role) {
+    api('/api/monitor/' + encodeURIComponent(role) + '/lines').then(function (j) { if (focus === role && j && j.lines) { logBox.textContent = ''; j.lines.forEach(addLine); } });
+  }
+  function mergeSnapshot(list) {
+    list.forEach(function (n) { var a = agents.find(function (x) { return x.role === n.role; }); if (a) Object.assign(a, n); });
+    if (!agents.length) loadAgents(); else { renderGrid(); if (focus) renderDrawerHead(); }
+    liveChip(focus);
+  }
+  /* 3D office employee panel: live status chip for the selected employee */
+  var chip = null;
+  function liveChip(role) {
+    var p = document.getElementById('o3Panel'); if (!p) return;
+    if (!chip) { chip = el('small', 'mon-chip'); chip.setAttribute('aria-live', 'polite'); var t = document.getElementById('o3Title'); if (t && t.parentNode) t.parentNode.append(chip); else return; }
+    var cur = p.dataset.agent; if (!cur) { chip.textContent = ''; return; }
+    var a = agents.find(function (x) { return x.role === cur; });
+    chip.textContent = a ? (ST[a.status] || a.status) + (a.last && a.last.tokensOut ? ' · ' + fmt((a.last.tokensIn || 0) + (a.last.tokensOut || 0)) + ' توكن' : '') : '';
   }
   function connect() {
     if (es || typeof EventSource === 'undefined') return;
     try { es = new EventSource('/api/monitor/stream'); } catch (e) { es = null; return; }
+    es.onopen = function () { loadAgents(); if (focus) loadLines(focus); }; /* reconnect: runs that started while we were away */
     es.onmessage = function (m) {
       var ev; try { ev = JSON.parse(m.data); } catch (e) { return; }
+      if (ev.type === 'snapshot' && ev.agents) { mergeSnapshot(ev.agents); return; }
       if (ev.type === 'line' && ev.role === focus) addLine(ev.line);
-      else loadAgents();
+      else { if (ev.type === 'start' && ev.run && ev.run.role === focus) { logBox.textContent = ''; loadLines(focus); } loadAgents(); }
+      if (ev.type === 'start' || ev.type === 'end') liveChip(ev.run && ev.run.role);
     };
     es.onerror = function () { /* EventSource retries by itself */ };
   }
@@ -106,7 +125,9 @@
   var close = document.getElementById('o3Close');
   if (close && close.parentNode) { var fb = btn('مراقبة', function () { var p = document.getElementById('o3Panel'); if (p && p.dataset.agent) open(p.dataset.agent); }, 'mon-o3'); close.parentNode.insertBefore(fb, close.nextSibling); }
 
-  function sync() { if (!sec.hidden) { loadAgents(); if (!pollT) pollT = setInterval(loadAgents, 5000); connect(); } else { clearInterval(pollT); pollT = null; if (es) { es.close(); es = null; } } }
+  function sync() { if (!sec.hidden) { loadAgents(); if (!pollT) pollT = setInterval(loadAgents, 5000); connect(); } else { clearInterval(pollT); pollT = null; } }
+  loadAgents(); connect();
+  var o3p = document.getElementById('o3Panel'); if (o3p) new MutationObserver(function () { liveChip(); }).observe(o3p, { attributes: true, attributeFilter: ['data-agent', 'hidden'] });
   new MutationObserver(sync).observe(sec, { attributes: true, attributeFilter: ['hidden'] });
   sync();
 })();
