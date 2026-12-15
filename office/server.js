@@ -20,6 +20,12 @@ function liveEmit(ev, data) {
 }
 const hiveBus = require('./hive.js').createHive({ ROOT, emit: liveEmit });
 const rosterStore = roster.createRoster({ ROOT, hive: hiveBus, emit: liveEmit, agentsDir: AGENTS_DIR() });
+// Retire the stale pre-roster copies of the 15 roles, but only once no update is waiting for its health check (a rollback to the old
+// version still needs them in .claude/agents).
+(function retireLegacyAgents() {
+  try { if (!require('./rollback.js').pending(ROOT)) { rosterStore.migrateLegacy(); return; } } catch { return; }
+  setTimeout(retireLegacyAgents, 30000).unref();
+})();
 const STATIC = path.join(__dirname, 'static');
 const DATA = path.join(__dirname, 'data');
 const PROJECTS = path.join(ROOT, 'projects');
