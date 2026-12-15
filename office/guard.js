@@ -203,8 +203,11 @@ function checkCustomMcp(tool, inp) {
   if (FORBIDDEN_TOPIC.test(text)) return 'forbidden topic';
   return null;
 }
+// The coordinator never executes: it may only read (Read/Glob/Grep) and delegate. Wins over every other flag.
+const COORDINATOR_BLOCKED = /^(write|edit|multiedit|notebookedit|bash|powershell|pwsh)$/i;
 function check(call, env = process.env) {
   const tool = call && call.tool_name; const inp = (call && call.tool_input) || {};
+  if (env.QUAD_AGENT_ROLE === 'coordinator' && typeof tool === 'string' && COORDINATOR_BLOCKED.test(tool)) return 'the coordinator never executes work (no Write/Edit/Bash/PowerShell); dispatch a task to a hired agent';
   if (typeof tool === 'string' && tool.startsWith('mcp__c_')) { const r = checkCustomMcp(tool, inp); if (r !== undefined) return r; }
   const cwd = (call && call.cwd) || process.cwd();
   if (tool === 'Bash') return checkBash(inp.command, env);

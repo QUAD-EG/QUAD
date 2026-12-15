@@ -6,3 +6,8 @@ node_modules/
 projects/
 company/metrics.jsonl
 company/pricing-internal.json
+
+# Hired staff: runtime files only (coordinator.md is the single committed agent)
+.claude/agents/*
+!.claude/agents/coordinator.md
+hive/

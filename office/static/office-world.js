@@ -261,7 +261,7 @@ export function buildWorld(scene) {
 
   return {
     pickables, root,
-    setScreen(id, on) { const m = screens.get(id); if (m) m.emissiveIntensity = on ? 1 : 0.3; },
+    setScreen(id, on) { const L = LAYOUT.get(id), m = screens.get(L ? L.id : id); if (m) m.emissiveIntensity = on ? 1 : 0.3; },
     envScene() {   // studio interior baked by PMREM: warm floor bounce, cool window panel, dark framing, ceiling strips
       const s = new THREE.Scene(), c = cvs(1024, 512), g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 512);
       gr.addColorStop(0, '#d9dde3'); gr.addColorStop(0.42, '#6d7078'); gr.addColorStop(0.5, '#4a4a4c'); gr.addColorStop(0.58, '#8a6a4c'); gr.addColorStop(1, '#c79a68');

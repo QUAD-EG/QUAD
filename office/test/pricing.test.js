@@ -14,7 +14,7 @@ const { STAGES, createPipeline, stripFloors } = require('../pipeline.js');
 const ROOT = path.join(__dirname, '..', '..');
 const rj = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf-8'));
 const pub = rj('company/pricing.json'), internal = rj(fs.existsSync(path.join(ROOT, 'company', 'pricing-internal.json')) ? 'company/pricing-internal.json' : 'company/pricing-internal.example.json'); // CI clones only have the example
-const AGENTS = path.join(ROOT, '.claude', 'agents');
+const AGENTS = path.join(ROOT, 'templates', 'roles');
 
 test('JSON files are valid UTF-8 with intact Arabic', () => {
   for (const f of ['company/pricing.json', 'company/pricing-internal.example.json', 'company/pricing.defaults.json']) {
