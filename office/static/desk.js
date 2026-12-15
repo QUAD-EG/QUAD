@@ -24,7 +24,7 @@
   var KEY = 'quad.win.v1', saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { saved = {}; }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ } }
-  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, flow: 1, meeting: 1, providers: 1 };
+  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, flow: 1, meeting: 1, providers: 1, monitor: 1 };
   var z = 10, wins = {}, n = 0;
 
   // "المزيد" popover: secondary tabs, closes on outside click / Escape / choosing one

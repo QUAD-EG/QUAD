@@ -190,7 +190,7 @@ async function load() {
 function fillPanel(id) {
   const a = view(id), s = stKey(a.status);
   const dash = (v) => v || '—', up = a.updated ? new Date(a.updated) : null;
-  $('o3Title').textContent = a.title_ar || id;
+  $('o3Panel').dataset.agent = id; $('o3Title').textContent = a.title_ar || id;
   $('o3Status').textContent = ST[s][0]; $('o3Status').style.color = ST[s][1] === '#9ca3af' ? '#4b5563' : '';
   $('o3Project').textContent = dash(a.project); $('o3Summary').textContent = dash(a.summary_ar);
   $('o3Approval').textContent = dash(a.approval_reason);

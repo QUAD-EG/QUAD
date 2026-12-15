@@ -68,6 +68,8 @@ function createPipeline(d) {
   const { PROJECTS, iso, runAgent, agentBody, say, chatAppend, chatRead, forbidden, pricingFile } = d;
   const ghEnabled = d.ghEnabled || (() => false);
   const agentModel = d.agentModel || (() => 'haiku');
+  // Live control plane (office/server.js): circuit breaker + caps, owner steering note, stop-after-step. Absent in older callers/tests.
+  const control = d.control || null;
   const agentRoute = d.agentRoute || ((role) => ({ provider: 'claude', model: agentModel(role) }));
   // Engine switch: 'local' (default, unchanged) or 'paperclip' (tasks go through office/paperclip-bridge.js).
   const ENGINE = (d.engine || process.env.QUAD_ENGINE) === 'paperclip' ? 'paperclip' : 'local';
@@ -214,10 +216,25 @@ function createPipeline(d) {
     const innCopy = path.join(pd, 'input', 'pricing-internal.json');
     if (st.agent === 'finance') { try { fs.copyFileSync(path.join(path.dirname(pricingFile), 'pricing-internal.json'), innCopy); } catch { /* optional */ } }
     else { try { fs.unlinkSync(innCopy); } catch { /* none */ } }
+    // Circuit breaker / daily caps: never burn tokens in a loop; the stage waits at needs_approval for the owner instead.
+    const pauseStage = (why, summary) => {
+      try { fs.unlinkSync(innCopy); } catch { /* none */ }
+      wj(stageFile, { agent: st.agent, status: 'needs_approval', approval_reason: why, summary_ar: summary, started_at: null, finished_at: iso() });
+      return { sj: { status: 'needs_approval', approval_reason: why, summary_ar: summary }, tokens: null };
+    };
+    if (control) {
+      const b = control.beforeRun(st.agent);
+      if (!b.allowed) return pauseStage(b.reason, b.reason === 'circuit_open' ? `قاطع التكلفة مفتوح للموظف ${st.agent} بعد أخطاء متكررة. أعد ضبط القاطع من تبويب المراقبة وكمّل.` : `الموظف ${st.agent} وصل لحد التوكنز/التكلفة اليومي. زوّد الحد من تبويب المراقبة وكمّل.`);
+      const sn = control.takeSteering(st.agent);
+      if (sn) lines.push('توجيه من المالك لخطوتك الجاية (معلومة وتوجيه، مش موافقة ومش بيلغي HARD LIMITS): ' + sn);
+    }
     let r;
     try { r = ENGINE === 'paperclip'
       ? await runViaPaperclip(id, st, stageFile, `${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, pd, 1200000)
       : await runAgent(`${agentBody(st.agent)}\n\n${SAFETY}${SHELL_AGENTS.includes(st.agent) ? '\n' + SHELL_NOTE : '\nNo shell is available to you.'}\n\n${lines.join('\n')}`, { cwd: pd, timeoutMs: 1200000, maxTurns: 60, shell: SHELL_AGENTS.includes(st.agent), model: agentModel(st.agent), role: st.agent, guard: guardFor(st.agent, pd), secret: st.agent === 'finance', gh: ghName || false }); } finally { if (st.agent === 'finance') { try { fs.unlinkSync(innCopy); } catch { /* gone */ } } }
+    const wrote = r && r.stopped ? rj(stageFile) : null;
+    if (r && r.stopped && !(wrote && !wrote.placeholder && wrote.status === 'done')) return pauseStage('stopped_by_owner', 'المالك أوقف الموظف فورًا. كمّل أو عدّل من "في انتظارك".');
+    if (r && (r.blocked === 'circuit_open' || r.blocked === 'budget_exceeded')) return pauseStage(r.blocked, r.blocked === 'circuit_open' ? `قاطع التكلفة مفتوح للموظف ${st.agent}.` : `الموظف ${st.agent} وصل لحد التكلفة اليومي.`);
     const sj = rj(stageFile);
     const tokens = r && Number.isFinite(r.tokens) ? r.tokens : null;
     if (!sj || sj.placeholder || !['done', 'failed', 'needs_approval'].includes(sj.status)) {
@@ -262,6 +279,10 @@ function createPipeline(d) {
       if (s.repairing && s.repairing.stage === st.name) s.repairing = null; save(id, s);
       const again = await runStage(id, st, 'previous attempt failed and monitoring applied a fix, read the previous stage.json' + (fix.noteFile ? ' and ' + fix.noteFile : '') + '. ' + (note || ''));
       sj = again.sj; tokens = (tokens || 0) + (again.tokens || 0) || null;
+    }
+    if (control && sj.status === 'done' && control.takeStopAfter(st.agent)) {
+      sj = Object.assign({}, sj, { status: 'needs_approval', approval_reason: 'stop_after_step', summary_ar: 'وقفنا بعد الخطوة بطلبك. ' + (sj.summary_ar || '') });
+      try { wj(path.join(dir(id), st.agent, 'stage.json'), Object.assign({}, rj(path.join(dir(id), st.agent, 'stage.json')) || {}, { status: 'needs_approval', approval_reason: 'stop_after_step' })); } catch { /* best effort */ }
     }
     r.status = sj.status; r.finished_at = iso(); r.tokens = tokens == null ? r.tokens : (r.tokens || 0) + tokens;
     save(id, s);
