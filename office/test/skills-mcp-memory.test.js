@@ -259,7 +259,25 @@ test('server: /api/skills/search, /api/roster/:id/skills|tools, /api/tools/statu
       assert.ok([401, 403].includes(x.status), `${m} ${p} remote -> ${x.status}`);
     }
   }
+  // a remote request that passed the tunnel login (cookie) still never writes: local-only 403
+  assert.strictEqual((await req(port, 'POST', '/api/remote/password', J({ password: 'p2-remote-pass-123' }))).status, 200);
+  const RH = { Host: 'p2-test.trycloudflare.com', 'cf-connecting-ip': '9.9.9.9', Origin: 'https://p2-test.trycloudflare.com' };
+  const lg = await new Promise((resolve, reject) => {
+    const b = J({ password: 'p2-remote-pass-123' });
+    const q = http.request({ host: '127.0.0.1', port, path: '/api/remote/login', method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b) }, RH) }, (res) => { res.resume(); res.on('end', () => resolve(res)); });
+    q.on('error', reject); q.end(b);
+  });
+  assert.strictEqual(lg.statusCode, 200);
+  const RA = Object.assign({ Cookie: String((lg.headers['set-cookie'] || [])[0] || '').split(';')[0], 'Content-Type': 'application/json' }, RH);
+  r = await req(port, 'GET', '/api/tools/status', undefined, RA);
+  assert.strictEqual(r.status, 200, 'authed remote may read'); assert.ok(!r.text.includes(FIG));
+  for (const [m, p, b] of [['POST', '/api/skills/install', J({ url: 'https://raw.githubusercontent.com/o/r/main/SKILL.md' })], ['POST', '/api/tools/config', J({ playwright: false })],
+    ['DELETE', '/api/tools/figma-token', ''], ['POST', '/api/roster/tess/tools', J({ tools: [] })], ['POST', '/api/roster/tess/skills', J({ skills: [] })], ['POST', '/api/roster/tess/update', J({ tools: [] })]]) {
+    const x = await req(port, m, p, b, RA);
+    assert.strictEqual(x.status, 403, `${m} ${p} authed remote -> ${x.status}`);
+  }
   assert.strictEqual(fs.readFileSync(path.join(off, 'data', 'roster.json'), 'utf8'), before);
   assert.strictEqual(JSON.parse((await req(port, 'GET', '/api/tools/status')).text).toggles.playwright, true);
+  assert.strictEqual(JSON.parse((await req(port, 'GET', '/api/tools/status')).text).hasFigmaToken, true);
   assert.ok(!fs.existsSync(path.join(root, 'skills', 'SKILL.md')));
 });
