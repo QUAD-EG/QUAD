@@ -27,6 +27,8 @@ function previewFile(root, input) {
   let base;
   try { base = fs.realpathSync(root); } catch { return { code: 500, body: { errors: ['no root'] } }; }
   const cand = path.isAbsolute(input) ? input : path.resolve(base, input);
+  const lex = path.resolve(cand); // outside the repo by spelling: refuse before touching the disk (no existence leak, same answer on every OS)
+  if (lex !== base && !lex.startsWith(base + path.sep) && !fs.existsSync(cand)) return { code: 403, body: { errors: ['outside the project'] } };
   let real;
   try { real = fs.realpathSync(cand); } catch { return { code: 404, body: { errors: ['not found'] } }; }
   if (real !== base && !real.startsWith(base + path.sep)) return { code: 403, body: { errors: ['outside the project'] } };
