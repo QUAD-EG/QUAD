@@ -16,7 +16,7 @@ let data = new Map(), timer = null, selected = null, loadingData = false, dataEr
 let assetsState = 'idle', assetsErr = '', people = new Map(), roomPick = [], personPick = [];
 let ctxLost = false, meetingOn = false, pendingMeeting = null;
 
-$('o3Legend').innerHTML = Object.values(ST).map(([n, c]) => `<li><i style="background:${c}"></i>${n}</li>`).join('');
+Object.values(ST).forEach(([n, c]) => { const li = document.createElement('li'), i = document.createElement('i'); i.style.background = c; li.append(i, document.createTextNode(n)); $('o3Legend').appendChild(li); });
 
 // extra toolbar buttons
 
@@ -136,9 +136,9 @@ function setupPicking() {
   cv.addEventListener('click', (e) => {
     if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
     const u = pick(e); if (!u) return closePanel();
-    if (u.id) openPanel(u.id);
+    if (u.id) { if (window.QuadFocus && ROSTER.has(u.id)) window.QuadFocus.open(u.id); else openPanel(u.id); }
     else if (u.office) document.querySelector('[data-tab="pricing"]').click();
-    else if (u.meeting) document.querySelector('[data-tab="meeting"]').click();
+    else if (u.meeting) document.querySelector('[data-tab="coordinator"]').click();
     else closePanel();
   });
 }

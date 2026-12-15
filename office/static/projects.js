@@ -321,7 +321,7 @@
 
   /* ---------- gate buttons under the manager chat ---------- */
   function loadGates() {
-    var box = $('#mgrGates'); if (!box || $('#tab-manager').hidden || document.hidden) return;
+    var box = $('#mgrGates'); if (!box || $('#tab-coordinator').hidden || document.hidden) return;
     if (loadingGates) return;
     loadingGates = true;
     fetch('/api/waiting').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (l) {

@@ -12,10 +12,16 @@
     cpu: 'M8 8h8v8H8zM9 2h2v4H9zm4 0h2v4h-2zM9 18h2v4H9zm4 0h2v4h-2zM2 9h4v2H2zm0 4h4v2H2zM18 9h4v2h-4zm0 4h4v2h-4z',
     user: 'M12 4a4 4 0 110 8 4 4 0 010-8zm-8 16c0-4 4-6 8-6s8 2 8 6z',
     grid: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
+    team2: 'M12 2l9 5v10l-9 5-9-5V7zm0 4a3 3 0 100 6 3 3 0 000-6zm-5 11h10c0-2-2-3-5-3s-5 1-5 3z', plus: 'M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z', book: 'M5 3h12a2 2 0 012 2v16H7a2 2 0 01-2-2zm2 2v12h10V5z', wrench: 'M14 3a5 5 0 00-4.700 6.700L3 16v5h5l6.300-6.300A5 5 0 0021 10l-3 3-3-1-1-3 3-3a5 5 0 00-3-3z', brain: 'M9 3a3 3 0 00-3 3 3 3 0 00-2 3 3 3 0 001 2 3 3 0 002 5 3 3 0 006 0V4a2 2 0 00-4-1zm6 0a2 2 0 00-2 1v14a3 3 0 006 0 3 3 0 002-5 3 3 0 001-2 3 3 0 00-2-3 3 3 0 00-3-3z', send: 'M3 11l18-8-8 18-2-8z',
     phone: 'M8 2h8a2 2 0 012 2v16a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2zm0 3v12h8V5zm4 14.200a1 1 0 100 2 1 1 0 000-2z'
   };
+  function svgIcon(d) {
+    var NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d || ''); s.appendChild(p); return s;
+  }
+  window.QuadIcon = svgIcon;
   document.querySelectorAll('#dock [data-ico], #dockMore [data-ico]').forEach(function (b) {
-    b.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICO[b.dataset.ico] + '"/></svg>');
+    b.insertBefore(svgIcon(ICO[b.dataset.ico]), b.firstChild);
   });
 
   // 3D office -> fixed background stage
@@ -24,7 +30,7 @@
   var KEY = 'quad.win.v1', saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { saved = {}; }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* ignore */ } }
-  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, flow: 1, meeting: 1, providers: 1, monitor: 1 };
+  var wide = { pricing: 1, projects: 1, plans: 1, org: 1, flow: 1, coordinator: 1, providers: 1, monitor: 1, hire: 1, skills: 1, tools: 1, memory: 1, integrations: 1, focus: 1 };
   var z = 10, wins = {}, n = 0;
 
   // "المزيد" popover: secondary tabs, closes on outside click / Escape / choosing one
@@ -56,8 +62,9 @@
     var w = document.createElement('div'); w.className = 'win'; w.hidden = true; w.dataset.key = key;
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', sec.dataset.title || key);
     var head = document.createElement('div'); head.className = 'win-head';
-    head.innerHTML = '<strong></strong><button type="button" class="wb" aria-label="تصغير">–</button>';
-    head.firstChild.textContent = sec.dataset.title || key;
+    var ttl = document.createElement('strong'); ttl.textContent = sec.dataset.title || key;
+    var wbtn = document.createElement('button'); wbtn.type = 'button'; wbtn.className = 'wb'; wbtn.setAttribute('aria-label', 'تصغير'); wbtn.textContent = '–';
+    head.append(ttl, wbtn);
     var body = document.createElement('div'); body.className = 'win-body';
     var rz = document.createElement('i'); rz.className = 'rz'; rz.setAttribute('aria-hidden', 'true');
     w.append(head, body, rz); body.appendChild(sec); $('#wins').appendChild(w);
@@ -121,9 +128,16 @@
 
   // ---------- Claude sign-in, inside the app ----------
   var asec = document.createElement('section'); asec.id = 'tab-auth'; asec.dataset.title = 'حساب Claude'; asec.hidden = true;
-  asec.innerHTML = '<div class="auth"><div class="auth-ico"><svg viewBox="0 0 24 24"><path d="' + ICO.user + '"/></svg></div>' +
-    '<div id="auMsg" class="au-msg" aria-live="polite">…</div><button id="auGo" type="button" class="primary" hidden>تسجيل الدخول</button>' +
-    '<details id="auMore" hidden><summary>لصق كود</summary><div class="chat-row"><input id="auCode" type="text" dir="ltr" placeholder="code"><button id="auSend" type="button">إرسال</button></div></details></div>';
+  var auth = document.createElement('div'); auth.className = 'auth';
+  var aico = document.createElement('div'); aico.className = 'auth-ico'; aico.appendChild(svgIcon(ICO.user));
+  var amsg = document.createElement('div'); amsg.id = 'auMsg'; amsg.className = 'au-msg'; amsg.setAttribute('aria-live', 'polite'); amsg.textContent = '…';
+  var ago = document.createElement('button'); ago.id = 'auGo'; ago.type = 'button'; ago.className = 'primary'; ago.hidden = true; ago.textContent = 'تسجيل الدخول';
+  var amore = document.createElement('details'); amore.id = 'auMore'; amore.hidden = true;
+  var asum = document.createElement('summary'); asum.textContent = 'لصق كود';
+  var arow = document.createElement('div'); arow.className = 'chat-row';
+  var acode = document.createElement('input'); acode.id = 'auCode'; acode.type = 'text'; acode.dir = 'ltr'; acode.placeholder = 'code';
+  var asend = document.createElement('button'); asend.id = 'auSend'; asend.type = 'button'; asend.textContent = 'إرسال';
+  arow.append(acode, asend); amore.append(asum, arow); auth.append(aico, amsg, ago, amore); asec.appendChild(auth);
   $('#wins').appendChild(asec); make(asec, 'auth'); wins.auth.w.style.width = '340px'; wins.auth.w.style.height = '300px';
   var popup = null, poll = null, loggedIn = null, shownOnce = false;
   function msg(t) { $('#auMsg').textContent = t; }
@@ -170,6 +184,6 @@
   window.QuadAuth = { open: function () { asec.hidden = false; status(true); } };
   status(); setInterval(function () { if (!document.hidden && !poll) status(); }, 30000);
 
-  // start with the manager chat open
-  window.QuadDesk.open('manager');
+  // start with the coordinator chat open
+  window.QuadDesk.open('coordinator');
 })();

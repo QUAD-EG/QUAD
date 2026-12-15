@@ -19,8 +19,11 @@ test('gate note typed by the owner survives list refreshes (draft kept per proje
   assert.match(rd('pricing.js'), /officeTyping\(l\)/);
 });
 
-test('meeting list ignores stale responses (a slow old reply must not bring back a deleted meeting)', () => {
-  const m = rd('meeting.js');
-  assert.match(m, /listSeq/);
-  assert.match(m, /my !== listSeq/);
+test('meetings UI is gone: no meeting.js, no meeting tab, coordinator window is wired into the page', () => {
+  assert.ok(!fs.existsSync(path.join(S, 'meeting.js')));
+  const html = rd('index.html');
+  assert.ok(!/meeting/i.test(html), 'index.html must not reference the meeting tab or script');
+  for (const f of ['preview.js', 'coordinator.js', 'focus.js', 'drawers.js']) assert.match(html, new RegExp('<script src="' + f.replace('.', '\\.') + '"></script>'));
+  assert.match(html, /id="tab-coordinator"/);
+  assert.match(html, /id="mgrGates"/);
 });

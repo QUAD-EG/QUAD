@@ -932,6 +932,15 @@ function handle(req, res) {
       req.on('close', () => { clearInterval(ka); set.delete(res); });
     };
     if (method === 'GET' && urlPath === '/api/roster') return out(200, rosterStore.list());
+    if (method === 'GET' && urlPath === '/api/roster/presets') {
+      let ids = []; try { ids = fs.readdirSync(path.join(ROOT, 'templates', 'roles')).filter((f) => /^[a-z0-9-]+\.md$/.test(f)).map((f) => f.slice(0, -3)).sort(); } catch { /* no presets */ }
+      const presets = ids.map((id) => {
+        let head = ''; try { head = fs.readFileSync(path.join(ROOT, 'templates', 'roles', id + '.md'), 'utf-8').slice(0, 1500); } catch { /* listed without details */ }
+        const g = (k) => { const m = new RegExp('^' + k + ':\\s*(.+)$', 'm').exec(head); return m ? m[1].trim().replace(/^["']|["']$/g, '').slice(0, 200) : ''; };
+        return { id, model: g('model'), description: g('description') };
+      }).filter((x) => x.id !== 'coordinator');
+      return out(200, presets);
+    }
     if (method === 'GET' && urlPath === '/api/roster/stream') return stream(liveStreams.roster, 'roster', () => ({ type: 'snapshot', agent: null, roster: rosterStore.list() }));
     if (method === 'GET' && urlPath === '/api/hive/stream') return stream(liveStreams.hive, 'hive_msg', () => ({ type: 'snapshot' }));
     if (method === 'GET' && urlPath === '/api/hive/tasks') return out(200, hiveBus.listTasks());
@@ -967,11 +976,25 @@ function handle(req, res) {
         let scope = null; try { mcpReg.configForAgent(r.agent); scope = mcpReg.agentScope(r.agent); } catch { /* config is rewritten before each run anyway */ }
         return out(200, { ok: true, agent: r.agent, scope });
       });
+      // Steer box of Focus Mode: the note lands in hive/<id>/inbox (read by the agent on its next turn) and as the next-step note of the live run.
+      const sm = /^\/api\/roster\/([a-z0-9-]+)\/steer$/.exec(urlPath);
+      if (sm && method === 'POST') return readBody(req, res, (d) => {
+        const agent = rosterStore.get(sm[1]), note = isObj(d) && typeof d.note === 'string' ? d.note.trim().slice(0, 1000) : '';
+        if (!agent || agent.isCoordinator) return out(404, { ok: false, errors: ['unknown agent'] });
+        if (!note) return out(400, { ok: false, errors: ['اكتب التوجيه الأول'] });
+        try { hiveBus.ensureAgent(agent.id); hiveBus.send('owner', { to: agent.id, subject: 'توجيه من المالك', body: note }); hiveBus.deliver('owner'); } catch (e) { return out(500, { ok: false, errors: ['inbox write failed'] }); }
+        monitor.steer(agent.id, note);
+        return out(200, { ok: true });
+      });
       if (method === 'POST' && urlPath === '/api/hive/deliver') return out(200, { delivered: hiveBus.deliver() });
     }
     return out(404, { errors: ['not found'] });
   }
 
+  if (method === 'GET' && urlPath === '/api/file-preview') {
+    const r = require('./filepreview.js').previewFile(ROOT, new URLSearchParams(query).get('path') || '');
+    return send(res, r.code, r.body, undefined, { 'Cache-Control': 'no-store' });
+  }
   if (urlPath === '/api/memory/search' || urlPath.startsWith('/api/monitor/')) {
     const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     const roleOk = (r) => monitorRoles().includes(r);

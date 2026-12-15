@@ -26,7 +26,7 @@
   }
   function list(items) { return el('ul', {}, items.map(function (t) { return el('li', { text: String(t) }); })); }
 
-  root.innerHTML = '';
+  root.textContent = '';
   var h = el('h2', { text: 'الخطط والمدير' });
   var req = el('textarea', { id: 'planReq', rows: '3', 'aria-label': 'فكرة البرنامج', placeholder: 'اكتب فكرة البرنامج اللي عايزه…' });
   var send = el('button', { type: 'button', text: 'ابعت للمدير' });
@@ -42,7 +42,7 @@
   root.appendChild(trBox);
   function loadRuns() {
     api('GET', '/api/test-runs').then(function (items) {
-      trBox.innerHTML = '';
+      trBox.textContent = '';
       if (!items.length) { trBox.appendChild(el('p', { text: 'مفيش مشروع متبني لسه يتجرّب.' })); return; }
       items.forEach(function (c) {
         var row = el('div', { 'data-run': c.id }, [el('span', { text: c.id + ' ' })]);
@@ -85,7 +85,7 @@
     if (refreshing) return;
     refreshing = true;
     api('GET', '/api/plans').then(function (items) {
-      listEl.innerHTML = '';
+      listEl.textContent = '';
       items.forEach(function (p) {
         var b = el('button', { type: 'button', text: (p.request || '').slice(0, 60) + ' — ' + (STATUS[p.status] || p.status) });
         b.onclick = function () { selected = p.id; show(); };
@@ -100,13 +100,13 @@
   }
 
   function show() {
-    detail.innerHTML = '';
+    detail.textContent = '';
     clearTimeout(buildTimer); buildTimer = null;
     if (!selected) { detail.appendChild(el('p', { text: 'مفيش خطط لسه.' })); return; }
     var seq = ++showSeq;
     api('GET', '/api/plans/' + encodeURIComponent(selected)).then(function (p) {
       if (seq !== showSeq) return;
-      detail.innerHTML = '';
+      detail.textContent = '';
       detail.appendChild(el('h3', { text: 'الخطة: ' + STATUS[p.status] }));
       detail.appendChild(el('p', { text: 'طلبك: ' + p.request }));
       if (p.status === 'failed') { detail.appendChild(el('p', { role: 'alert', text: 'المدير ما قدرش يكمل: ' + (p.error || '') })); return; }
@@ -152,7 +152,7 @@
     var box = document.getElementById('taskBox');
     if (!box || !selected) return;
     api('GET', '/api/tasks?plan=' + encodeURIComponent(selected)).then(function (items) {
-      box.innerHTML = '';
+      box.textContent = '';
       if (!items.length) { box.appendChild(el('p', { text: 'مفيش مهام لسه.' })); return; }
       box.appendChild(el('h4', { text: 'لوحة المهام' }));
       items.forEach(function (t) {
@@ -172,7 +172,7 @@
     var box = document.getElementById('buildBox');
     if (!box || !selected) return;
     api('GET', '/api/builds/' + encodeURIComponent(selected)).then(function (b) {
-      box.innerHTML = '';
+      box.textContent = '';
       if (b.status === 'none') { box.appendChild(el('p', { text: 'البناء لسه ما بدأش.' })); return; }
       box.appendChild(el('h4', { text: 'البناء: ' + (b.status === 'done' ? 'خلص' : b.status === 'failed' ? 'وقف بسبب فشل' : 'شغّال') + ' (' + b.project_id + ')' }));
       box.appendChild(list(b.steps.map(function (s) { return s.agent + ' — المسؤول: ' + s.assignee + ' — ' + (STEP_LBL[s.status] || s.status) + ' — محاولات: ' + s.attempts; })));
@@ -192,7 +192,7 @@
 
   function loadFeedback() {
     api('GET', '/api/feedback').then(function (items) {
-      fbList.innerHTML = '';
+      fbList.textContent = '';
       items.slice().reverse().forEach(function (f) { fbList.appendChild(el('li', { text: f.text })); });
     }).catch(function () {});
   }
