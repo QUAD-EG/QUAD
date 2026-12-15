@@ -224,6 +224,14 @@ function openPanel(id) {
 }
 function closePanel() { selected = null; panel.hidden = true; if (thread) { thread.stop(); thread = null; } }
 window.office3dOpen = (id) => { openPanel(id); };
+// Read-only hooks (used by the browser checks): which hired agents are rendered, and where one is on screen.
+window.office3dAgents = () => [...people.keys()];
+window.office3dScreen = (id) => {
+  const p = people.get(id); if (!p || !camera || !renderer) return null;
+  const v = p.root.position.clone(); v.y += 1.0; v.project(camera);
+  const r = renderer.domElement.getBoundingClientRect();
+  return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+};
 $('o3Close').addEventListener('click', closePanel);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && selected) closePanel(); });
 

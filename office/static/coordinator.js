@@ -7,7 +7,7 @@
   var el = C.el;
   var SLASH = [['/status', 'حالة الشركة'], ['/agents', 'الموظفين'], ['/tasks', 'المهام'], ['/hive', 'آخر أحداث الخلية'], ['/skills', 'الـ skills'], ['/stop', 'إيقاف كل الشغل'], ['/clear', 'مسح الشات']];
   var ST_AR = { todo: 'جديدة', doing: 'شغّالة', blocked: 'واقفة', done: 'خلصت' };
-  var handle = null, asksBox = null, asks = [], tasks = [], events = [], timer = null, hiveEs = null, speakOn = false, spoken = Object.create(null), seen = -1;
+  var handle = null, asksBox = null, asksSig = '', asks = [], tasks = [], events = [], timer = null, hiveEs = null, speakOn = false, spoken = Object.create(null), seen = -1;
   function api(method, url, body) {
     var o = { method: method, headers: { 'Content-Type': 'application/json' }, cache: 'no-store' };
     if (body !== undefined) o.body = JSON.stringify(body);
@@ -16,7 +16,7 @@
 
   // ---------- layout ----------
   var head = el('div', { 'class': 'co-head' });
-  var title = el('strong', {}, 'المدير (المنسّق)'), speakBtn = el('button', { type: 'button', 'class': 'co-speak', 'aria-pressed': 'false', title: 'اقرأ ردود المدير بالصوت' }, '🔊 اسمع الردود');
+  var title = el('small', {}, ''), speakBtn = el('button', { type: 'button', 'class': 'co-speak', 'aria-pressed': 'false', title: 'اقرأ ردود المدير بالصوت' }, '🔊 اسمع الردود');
   head.append(title, speakBtn);
   var strip = el('div', { 'class': 'co-strip', 'aria-label': 'لوحة المهام والخلية' });
   var counts = el('div', { 'class': 'co-counts' }), cols = el('div', { 'class': 'co-cols' }), feed = el('ul', { 'class': 'co-feed', 'aria-live': 'polite' });
@@ -70,7 +70,7 @@
       Array.prototype.forEach.call(row.children, function (b) { b.disabled = true; });
       api('POST', '/api/askme/' + encodeURIComponent(c.id), { answer: a, note: note.value.trim() }).then(function (j) {
         if (j._status !== 200) { msg.hidden = false; msg.textContent = (j.errors && j.errors[0]) || 'فشل'; Array.prototype.forEach.call(row.children, function (b) { b.disabled = false; }); return; }
-        loadAsks(); if (handle) handle.refresh();
+        loadAsks(true); if (handle) handle.refresh();
       }).catch(function () { msg.hidden = false; msg.textContent = 'تعذر الاتصال بالسيرفر'; Array.prototype.forEach.call(row.children, function (b) { b.disabled = false; }); });
     }
     [['approve', 'موافقة', 'primary'], ['edit', 'تعديل', ''], ['reject', 'رفض', 'danger']].forEach(function (x) {
@@ -79,17 +79,22 @@
     note.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); answer('edit'); } });
     card.append(row, note, msg); return card;
   }
-  function paintAsks() {
+  function paintAsks(force) {
     if (!asksBox) asksBox = el('div', { 'class': 'co-asks', 'aria-live': 'polite' });
     // keep a half-typed edit note alive: do not rebuild while the owner is typing in a card
-    if (asksBox.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    if (!force && asksBox.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
     asksBox.textContent = '';
     var open = asks.filter(function (c) { return c.status === 'open'; }), recent = asks.filter(function (c) { return c.status !== 'open'; }).slice(0, 2).reverse();
     open.concat(recent).slice(-6).forEach(function (c) { asksBox.appendChild(askCard(c)); });
     placeAsks();
   }
-  function placeAsks() { if (handle && asksBox) { var l = handle.list; if (asksBox.parentNode !== l || l.lastChild !== asksBox) l.appendChild(asksBox); } }
-  function loadAsks() { return api('GET', '/api/askme').then(function (j) { asks = Array.isArray(j) ? j.slice().reverse() : []; paintAsks(); }).catch(function () {}); }
+  function placeAsks() {
+    if (!handle || !asksBox) return;
+    var l = handle.list, stick = l.scrollTop + l.clientHeight >= l.scrollHeight - 40;
+    if (asksBox.parentNode !== l || l.lastChild !== asksBox) l.appendChild(asksBox);
+    if (stick || asksBox.childNodes.length) l.scrollTop = l.scrollHeight;
+  }
+  function loadAsks(force) { return api('GET', '/api/askme').then(function (j) { var n = Array.isArray(j) ? j.slice().reverse() : [], sig = JSON.stringify(n.map(function (c) { return [c.id, c.status, c.answer]; })); asks = n; if (sig === asksSig && asksBox && asksBox.parentNode && force !== true) return; asksSig = sig; paintAsks(force === true); }).catch(function () {}); }
 
   // ---------- slash-command autocomplete ----------
   var slashIdx = 0, slashList = [];
