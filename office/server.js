@@ -669,9 +669,10 @@ function runOnce(prompt, { tools = 'Read', timeoutMs = 120000, write = false, cw
       if (sp) {
         const { result: o, text: seen } = sp.end();
         const u = o && o.usage ? (o.usage.input_tokens || 0) + (o.usage.output_tokens || 0) + (o.usage.cache_creation_input_tokens || 0) : null;
+        const meter = { tokensIn: o && o.usage ? (o.usage.input_tokens || 0) + (o.usage.cache_creation_input_tokens || 0) : 0, tokensOut: o && o.usage ? o.usage.output_tokens || 0 : 0, costUsd: o && Number.isFinite(o.total_cost_usd) ? o.total_cost_usd : 0 };
         const ans = o && typeof o.result === 'string' && o.result.trim() ? o.result.trim() : seen.trim();
-        if (code === 0 && !(o && o.is_error) && ans) return end({ ok: true, text: ans, tokens: u });
-        return end({ ok: false, err: 'claude exited with code ' + code + (errOut || (o && typeof o.result === 'string') ? ': ' + (errOut || o.result).trim().slice(0, 300) : ''), tokens: u });
+        if (code === 0 && !(o && o.is_error) && ans) return end(Object.assign({ ok: true, text: ans, tokens: u }, meter));
+        return end(Object.assign({ ok: false, err: 'claude exited with code ' + code + (errOut || (o && typeof o.result === 'string') ? ': ' + (errOut || o.result).trim().slice(0, 300) : ''), tokens: u }, meter));
       }
       if (json) { // agent runs: read the answer and token usage from the JSON result; a stage is judged by its stage.json
         let o = null; try { o = JSON.parse(out); } catch { /* not json */ }
@@ -715,11 +716,33 @@ let paperclipBridge = null; let paperclipBridgeErr = null;
 try { paperclipBridge = require('./paperclip-bridge.js').createBridge(); } catch (e) { paperclipBridgeErr = e.message; }
 const engineName = () => (process.env.QUAD_ENGINE === 'paperclip' ? 'paperclip' : 'local');
 
+// Live monitor + circuit breaker: every pipeline agent run is tracked (live lines, stop button) and metered (daily token/USD caps, error storms).
+const monitor = require('./monitor.js').createMonitor();
+const breaker = require('./breaker.js').createBreaker({ file: path.join(DATA, 'limits.json'), notify: (ev) => telegram.notifyEvent(ev) });
+async function monitoredRun(prompt, o) {
+  const role = (o && o.role) || 'monitoring';
+  const b = breaker.beforeRun(role);
+  if (!b.allowed) return { ok: false, err: b.reason, blocked: b.reason };
+  let rt = { provider: 'claude', model: (o && o.model) || 'haiku' }; try { if (o && o.role) rt = providers.getForAgent(o.role, o.model); } catch { /* default */ }
+  const run = monitor.begin({ projectId: o && o.cwd ? path.basename(o.cwd) : '', role, model: rt.model, provider: rt.provider });
+  let r;
+  try { r = await runOnce(prompt, Object.assign({}, o, { write: true, json: true, signal: run.signal, onDelta: run.onDelta })); }
+  catch (e) { r = { ok: false, err: e && e.message ? e.message : 'error' }; }
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  const fine = r.ok || /exited with code 0\b/.test(r.err || ''); // an empty final text is not an error storm
+  monitor.finish(run.runId, { ok: fine, stopped: r.stopped, err: r.err, tokensIn: num(r.tokensIn), tokensOut: num(r.tokensOut), costUsd: num(r.costUsd) });
+  if (r.stopped) { /* owner pressed stop: neither a failure nor a success */ }
+  else if (fine) breaker.recordSuccess(role, { tokensIn: num(r.tokensIn), tokensOut: num(r.tokensOut), costUsd: num(r.costUsd) });
+  else breaker.recordFailure(role, r.err, { tokens: num(r.tokens), costUsd: num(r.costUsd) });
+  return r;
+}
+
 // Pipeline: the office runs the company stages itself (write access only inside projects/<ID>/).
 const pipeline = require('./pipeline.js').createPipeline({
   PROJECTS, DATA, iso, agentBody, say, chatAppend, chatRead, forbidden: FORBIDDEN_RE,
   pricingFile: PRICING, agentModel, notify: (ev) => telegram.notifyEvent(ev), bridge: paperclipBridge, agentRoute: (role) => providers.getForAgent(role, agentModel(role)),
-  runAgent: (prompt, o) => runOnce(prompt, Object.assign({}, o, { write: true, json: true })),
+  runAgent: (prompt, o) => monitoredRun(prompt, o),
+  control: { beforeRun: (role) => breaker.beforeRun(role), takeSteering: (role) => monitor.takeSteering(role), takeStopAfter: (role) => monitor.takeStopAfter(role) },
   ghEnabled: () => { try { return mcpReg.toggles().ghClientRepo === true; } catch { return false; } },
 });
 
@@ -916,6 +939,47 @@ function handle(req, res) {
   const urlPath = qi < 0 ? req.url : req.url.slice(0, qi);
   const query = qi < 0 ? '' : req.url.slice(qi + 1);
   const method = req.method;
+
+  if (urlPath === '/api/memory/search' || urlPath.startsWith('/api/monitor/')) {
+    const out = (code, body) => send(res, code, body, undefined, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const roleOk = (r) => agentIds().includes(r);
+    if (method === 'GET' && urlPath === '/api/memory/search') {
+      const q = new URLSearchParams(query).get('q') || '';
+      return out(200, { q: q.slice(0, 120), results: require('./memory.js').searchMemory(ROOT, q) });
+    }
+    if (method === 'GET' && urlPath === '/api/monitor/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' });
+      const unsub = monitor.subscribe((ev) => res.write('data: ' + JSON.stringify(ev) + '\n\n'));
+      if (!unsub) { res.end(); return; } // capped at 20 listeners
+      res.write('retry: 4000\n\n');
+      const ka = setInterval(() => { try { res.write(': ka\n\n'); } catch { /* closed */ } }, 20000);
+      req.on('close', () => { clearInterval(ka); unsub(); });
+      return;
+    }
+    if (method === 'GET' && urlPath === '/api/monitor/agents') {
+      const ids = agentIds(), sum = monitor.summary(ids);
+      return out(200, { agents: sum.map((a) => Object.assign(a, { breaker: breaker.status(a.role), title: (agents().find((x) => x.id === a.role) || {}).title_ar || a.role })), defaults: breaker.limitsOf('_') });
+    }
+    const mm = /^\/api\/monitor\/([a-z0-9-]+)\/(lines|stop|stop-after-step|steer|limits|reset-breaker)$/.exec(urlPath);
+    if (mm && roleOk(mm[1])) {
+      const role = mm[1], act = mm[2];
+      if (method === 'GET' && act === 'lines') return out(200, { lines: monitor.lines(role) });
+      if (method === 'POST') return readBody(req, res, (d) => {
+        d = isObj(d) ? d : {};
+        if (act === 'stop') return out(200, { ok: true, stopped: monitor.stop(role) });
+        if (act === 'stop-after-step') return out(200, { ok: true, stopAfterStep: monitor.setStopAfterStep(role, d.on !== false) });
+        if (act === 'steer') return out(200, { ok: true, steeringNote: monitor.steer(role, typeof d.note === 'string' ? d.note : '') });
+        if (act === 'reset-breaker') { breaker.reset(role); return out(200, { ok: true, breaker: breaker.status(role) }); }
+        if (act === 'limits') {
+          if (isRemoteReq) return out(403, { errors: ['local only'] });
+          breaker.setLimits(role, { maxDailyTokens: d.maxDailyTokens, maxDailyUsd: d.maxDailyUsd });
+          return out(200, { ok: true, breaker: breaker.status(role) });
+        }
+        return out(404, { errors: ['not found'] });
+      });
+    }
+    return out(404, { errors: ['not found'] });
+  }
 
   if (urlPath.startsWith('/api/remote/')) {
     const local = !isRemoteReq;

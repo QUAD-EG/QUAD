@@ -418,3 +418,23 @@ button.mic.rec,.chat-row .stop-btn,.danger{background:#b91c1c;color:#fff;border-
 .pj-chip.par{background:rgba(16,185,129,.18);border-color:rgba(16,185,129,.5)}
 .pj-chip.hnd{background:rgba(59,130,246,.18);border-color:rgba(59,130,246,.5)}
 .pj-chip.esc{background:rgba(245,158,11,.2);border-color:rgba(245,158,11,.6)}
+
+/* monitor + memory tab */
+#tab-monitor{padding:10px;display:flex;flex-direction:column;gap:10px;color:var(--t1)}
+.mon-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.mon-card{display:flex;flex-direction:column;gap:5px;text-align:start;padding:9px;background:var(--fld);border:1px solid var(--line);border-radius:12px;color:var(--t1);cursor:pointer}
+.mon-card.sel{border-color:var(--acc)}.mon-card.open{border-color:#ef4444}
+.mon-top{display:flex;justify-content:space-between;gap:6px;align-items:center}
+.mon-st{font-style:normal;font-size:11px;color:var(--t2)}.mon-st.running{color:#3b82f6}.mon-st.failed{color:#ef4444}.mon-st.done{color:var(--acc)}
+.mon-bar{height:4px;background:var(--fld2);border-radius:2px;overflow:hidden}.mon-bar b{display:block;height:100%;background:var(--acc)}
+.mon-card small{color:var(--t2);font-size:11px}
+.mon-badge{align-self:flex-start;font-size:11px;padding:1px 8px;border-radius:999px}.mon-badge.ok{background:#10b98133;color:#34d399}.mon-badge.bad{background:#ef444433;color:#f87171}
+.mon-drawer{border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--fld);display:flex;flex-direction:column;gap:8px}
+.mon-dhead{display:flex;justify-content:space-between;gap:8px}
+.mon-log{margin:0;height:220px;overflow:auto;background:#05070b;border-radius:8px;padding:8px;font:12px/1.5 ui-monospace,Consolas,monospace;direction:ltr;text-align:left;white-space:pre-wrap}
+.mon-log .ln.tool{color:#60a5fa}.mon-log .ln.err{color:#f87171}.mon-log .ln.sys{color:#fbbf24}
+.mon-ctrl,.mon-mbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mon-ctrl input[type=text],.mon-mbar input{flex:1;min-width:160px}.mon-ctrl input[type=number]{width:120px}
+.mon-ctrl .danger{background:#7f1d1d;color:#fff}.mon-ctrl .warn{background:#92400e;color:#fff}
+.mon-hit{background:var(--fld);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}.mon-hit p{margin:6px 0}
+.mon-msg{color:var(--t2)}.mon-o3{margin-inline-start:6px}
